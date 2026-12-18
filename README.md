@@ -265,8 +265,8 @@ next to the exe (or in `%APPDATA%\WispShot` if that folder isn't writable). You 
 
 | Key | Values |
 |---|---|
-| `[output] save_mode` | `ask` (default) or `folder` |
-| `[output] save_dir`, `notify` | Empty means `Pictures\WispShot`; `true` / `false` |
+| `[screenshots] save_mode` | `ask` (default) or `folder` |
+| `[screenshots] save_dir`, `notify` | Empty means `Pictures\WispShot`; `true` / `false` |
 | `[record] save_mode` | `folder` (default) or `ask`. If you cancel the dialog, the video goes to the default folder instead of being lost |
 | `[record] video_dir`, `notify`, `fps`, `cursor` | Empty means `Videos\WispShot` |
 | `[record] ink_fade` | `true`: drawings on a recording fade after a few seconds |

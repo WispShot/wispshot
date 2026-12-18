@@ -118,6 +118,12 @@ begin
   end;
 end;
 
+function SnippingRestore(Ini: String): Boolean;
+begin
+  Result := (GetIniString('state', 'snipping_restore', '', Ini) = 'true') or
+            (GetIniString('hotkeys', 'snipping_restore', '', Ini) = 'true');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Value: String;
@@ -125,8 +131,9 @@ begin
   if CurUninstallStep <> usUninstall then
     Exit;
   { WispShot took Print Screen from the Windows screen capture: give it back }
-  if (GetIniString('hotkeys', 'snipping_restore', '', ExpandConstant('{app}\wispshot.ini')) = 'true') or
-     (GetIniString('hotkeys', 'snipping_restore', '', ExpandConstant('{userappdata}\WispShot\wispshot.ini')) = 'true') then
+  { [hotkeys] is where versions before 1.0 kept the key }
+  if SnippingRestore(ExpandConstant('{app}\wispshot.ini')) or
+     SnippingRestore(ExpandConstant('{userappdata}\WispShot\wispshot.ini')) then
     RegWriteDWordValue(HKCU, 'Control Panel\Keyboard', 'PrintScreenKeyForSnippingEnabled', 1);
   if RegQueryStringValue(HKCU, RunKey, 'WispShot', Value) then
     if Pos(Lowercase(ExpandConstant('{app}\wispshot.exe')), Lowercase(Value)) > 0 then

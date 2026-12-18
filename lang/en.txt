@@ -404,6 +404,7 @@ ini.history_ocr = Read the text in each image so the history can be searched
 ini.upload_host = Where Upload sends a capture: uguu (3 hours), litterbox_24h, litterbox_72h or custom
 ini.upload_custom = custom: your own server (multipart POST, the answer must contain the link)
 ini.keys = Shortcuts inside the capture editor, while drawing on a recording and on pinned images
+ini.state = WispShot keeps these itself; there is no need to change them
 
 # ---- updates
 update.ready_title = WispShot {0} is out

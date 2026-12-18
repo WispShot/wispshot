@@ -9,6 +9,12 @@
   read it and decide whether to send it. Nothing is sent by itself.
 - PRIVACY.md and SECURITY.md, and issue forms for bug reports and ideas.
 
+### Changed
+
+- wispshot.ini: the `[output]` section is now `[screenshots]`, and the values WispShot keeps for itself
+  (`snipping_restore`, `upload_asked`) are in a new `[state]` section. Your settings carry over: the file takes
+  the new names the next time WispShot saves it, and your comments stay where they were.
+
 ## [0.4.5] - 2026-12-18
 
 ### Added

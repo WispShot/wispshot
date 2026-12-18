@@ -267,8 +267,8 @@ dosyasında tutulur (o klasöre yazılamıyorsa `%APPDATA%\WispShot`). Dosyayı 
 
 | Anahtar | Değerler |
 |---|---|
-| `[output] save_mode` | `ask` (varsayılan) ya da `folder` |
-| `[output] save_dir`, `notify` | Boş: `Resimler\WispShot`; `true` / `false` |
+| `[screenshots] save_mode` | `ask` (varsayılan) ya da `folder` |
+| `[screenshots] save_dir`, `notify` | Boş: `Resimler\WispShot`; `true` / `false` |
 | `[record] save_mode` | `folder` (varsayılan) ya da `ask`. İletişim kutusunu iptal ederseniz video kaybolmaz, varsayılan klasöre konur |
 | `[record] video_dir`, `notify`, `fps`, `cursor` | Boş: `Videolar\WispShot` |
 | `[record] ink_fade` | `true`: kayıt üzerindeki çizimler birkaç saniyede silinir |

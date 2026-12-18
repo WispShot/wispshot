@@ -403,6 +403,7 @@ ini.history_ocr = Geçmişte arama için her görüntüdeki yazıyı oku
 ini.upload_host = Yükle'nin gönderdiği yer: uguu (3 saat), litterbox_24h, litterbox_72h veya custom
 ini.upload_custom = custom: kendi sunucunuz (multipart POST, yanıtta link olmalı)
 ini.keys = Çekim düzenleyicisi, kayıt üzerine çizim ve sabitlenen resimlerdeki kısayollar
+ini.state = WispShot bunları kendisi tutar; değiştirmeniz gerekmez
 
 # ---- updates
 update.ready_title = WispShot {0} çıktı

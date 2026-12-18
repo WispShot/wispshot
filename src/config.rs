@@ -215,7 +215,7 @@ fn default_ini() -> String {
     s += &format!("; {}\npause_in_fullscreen = true\n", t("ini.pause_fullscreen"));
     s += &format!("; {}\npause_in_apps =\n", t("ini.pause_apps"));
     s += &format!(
-        "\n[output]\n; {}\nsave_dir =\n; {}\nsave_mode = ask\n; {}\nnotify = true\n; {}\nformat = png\n; {}\njpeg_quality = 90\n; {}\nframe = off\n",
+        "\n[screenshots]\n; {}\nsave_dir =\n; {}\nsave_mode = ask\n; {}\nnotify = true\n; {}\nformat = png\n; {}\njpeg_quality = 90\n; {}\nframe = off\n",
         t("ini.save_dir"),
         t("ini.save_mode"),
         t("ini.notify"),
@@ -239,7 +239,7 @@ fn default_ini() -> String {
         t("ini.history_ocr")
     );
     s += &format!(
-        "\n[upload]\n; {}\nhost = uguu\n; {}\nurl =\nfield = file\nasked = false\n",
+        "\n[upload]\n; {}\nhost = uguu\n; {}\nurl =\nfield = file\n",
         t("ini.upload_host"),
         t("ini.upload_custom")
     );
@@ -253,7 +253,31 @@ fn default_ini() -> String {
     for d in DEFS.iter().filter(|d| d.scope != Scope::Global) {
         s += &format!("{} = {}\n", d.ini, d.default);
     }
+    s += &format!("\n[state]\n; {}\nsnipping_restore = false\nupload_asked = false\n", t("ini.state"));
     s
+}
+
+/// Names from before 1.0: `[output]` became `[screenshots]`, and the keys WispShot keeps
+/// for itself moved to `[state]`. The file takes the new names at its next save.
+fn rename_old_keys(text: &str) -> String {
+    const MOVED: [(&str, &str); 2] =
+        [("hotkeys.snipping_restore", "snipping_restore"), ("upload.asked", "upload_asked")];
+    let has = |h: &str| text.lines().any(|l| l.trim().eq_ignore_ascii_case(h));
+    let rename = has("[output]") && !has("[screenshots]");
+    let kv = parse_kv(text);
+    if !rename && !MOVED.iter().any(|(old, _)| kv.contains_key(*old)) {
+        return text.to_string();
+    }
+    let renamed: Vec<&str> = text
+        .lines()
+        .map(|l| if rename && l.trim().eq_ignore_ascii_case("[output]") { "[screenshots]" } else { l })
+        .collect();
+    let vals: Vec<(&str, &str, String)> = MOVED
+        .iter()
+        .filter(|(_, new)| !kv.contains_key(&format!("state.{}", new)))
+        .filter_map(|(old, new)| kv.get(*old).map(|v| ("state", *new, v.clone())))
+        .collect();
+    set_values(&renamed.join("\n"), &vals, &MOVED.map(|(old, _)| old))
 }
 
 pub fn ini_path() -> PathBuf {
@@ -304,7 +328,7 @@ pub fn default_video_dir() -> PathBuf {
 
 fn read_ini() -> String {
     match std::fs::read_to_string(ini_path()) {
-        Ok(t) if !t.trim().is_empty() => t,
+        Ok(t) if !t.trim().is_empty() => rename_old_keys(&t),
         _ => default_ini(),
     }
 }
@@ -327,13 +351,13 @@ pub fn save(cfg: &Config) -> std::io::Result<()> {
         ("editor", "toolbar_actions", cfg.bar_actions.join(" ")),
         ("hotkeys", "pause_in_fullscreen", tf(cfg.pause_fullscreen)),
         ("hotkeys", "pause_in_apps", cfg.pause_apps.iter().map(|a| a.ini()).collect::<Vec<_>>().join(", ")),
-        ("hotkeys", "snipping_restore", tf(cfg.snipping_restore)),
-        ("output", "save_dir", dir(&cfg.save_dir, default_save_dir())),
-        ("output", "save_mode", mode(cfg.save_ask)),
-        ("output", "notify", tf(cfg.save_notify)),
-        ("output", "format", cfg.image_format.ext().to_string()),
-        ("output", "jpeg_quality", cfg.jpeg_quality.to_string()),
-        ("output", "frame", cfg.frame.ini().to_string()),
+        ("state", "snipping_restore", tf(cfg.snipping_restore)),
+        ("screenshots", "save_dir", dir(&cfg.save_dir, default_save_dir())),
+        ("screenshots", "save_mode", mode(cfg.save_ask)),
+        ("screenshots", "notify", tf(cfg.save_notify)),
+        ("screenshots", "format", cfg.image_format.ext().to_string()),
+        ("screenshots", "jpeg_quality", cfg.jpeg_quality.to_string()),
+        ("screenshots", "frame", cfg.frame.ini().to_string()),
         ("record", "video_dir", dir(&cfg.video_dir, default_video_dir())),
         ("record", "save_mode", mode(cfg.video_ask)),
         ("record", "notify", tf(cfg.video_notify)),
@@ -356,13 +380,13 @@ pub fn save(cfg: &Config) -> std::io::Result<()> {
         ("upload", "host", cfg.upload_host.ini().to_string()),
         ("upload", "url", cfg.upload_url.clone()),
         ("upload", "field", cfg.upload_field.clone()),
-        ("upload", "asked", tf(cfg.upload_asked)),
+        ("state", "upload_asked", tf(cfg.upload_asked)),
     ];
     for (i, key) in cfg.keys.iter().enumerate().take(DEFS.len()) {
         let (sect, name) = key_place(i);
         vals.push((sect, name, key.clone()));
     }
-    let text = set_values(&read_ini(), &vals, &["output.quick_save"]);
+    let text = set_values(&read_ini(), &vals, &["screenshots.quick_save"]);
     std::fs::write(ini_path(), text)
 }
 
@@ -505,7 +529,7 @@ pub fn load() -> Config {
             t
         }
     };
-    let kv = parse_kv(&text);
+    let kv = parse_kv(&rename_old_keys(&text));
     let get = |k: &str, d: &str| kv.get(k).cloned().unwrap_or_else(|| d.to_string());
     let b = |k: &str, d: bool| match get(k, "").to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" | "evet" => true,
@@ -550,13 +574,13 @@ pub fn load() -> Config {
         check_updates: b("general.check_updates", true),
         bar_tools: parse_bar(&get("editor.toolbar_tools", DEFAULT_BAR_TOOLS), &BAR_TOOLS),
         bar_actions: parse_bar(&get("editor.toolbar_actions", DEFAULT_BAR_ACTIONS), &BAR_ACTIONS),
-        snipping_restore: b("hotkeys.snipping_restore", false),
-        save_dir: dir("output.save_dir", &FOLDERID_Pictures),
-        save_ask: ask("output.save_mode", Some("output.quick_save"), true),
-        save_notify: b("output.notify", true),
-        image_format: crate::output::Fmt::parse(&get("output.format", "png")).unwrap_or(crate::output::Fmt::Png),
-        jpeg_quality: get("output.jpeg_quality", "90").parse::<u32>().unwrap_or(90).clamp(1, 100),
-        frame: crate::frame::Style::parse(&get("output.frame", "off")),
+        snipping_restore: b("state.snipping_restore", false),
+        save_dir: dir("screenshots.save_dir", &FOLDERID_Pictures),
+        save_ask: ask("screenshots.save_mode", Some("screenshots.quick_save"), true),
+        save_notify: b("screenshots.notify", true),
+        image_format: crate::output::Fmt::parse(&get("screenshots.format", "png")).unwrap_or(crate::output::Fmt::Png),
+        jpeg_quality: get("screenshots.jpeg_quality", "90").parse::<u32>().unwrap_or(90).clamp(1, 100),
+        frame: crate::frame::Style::parse(&get("screenshots.frame", "off")),
         video_dir: dir("record.video_dir", &FOLDERID_Videos),
         video_ask: ask("record.save_mode", None, false),
         video_notify: b("record.notify", true),
@@ -578,7 +602,7 @@ pub fn load() -> Config {
         upload_host: crate::upload::Host::parse(&get("upload.host", "uguu")),
         upload_url: get("upload.url", "").trim().to_string(),
         upload_field: get("upload.field", "file").trim().to_string(),
-        upload_asked: b("upload.asked", false),
+        upload_asked: b("state.upload_asked", false),
         ink_fade: b("record.ink_fade", true),
     };
     crate::i18n::set(&cfg.language);
@@ -613,5 +637,28 @@ mod tests {
         assert!(v[2].keys.is_empty() && v[2].pauses(K::Capture));
         assert_eq!(v[1].ini(), r"C:\Program Files (x86)\SAP\excel.exe | capture record");
         assert_eq!(parse_apps(&v.iter().map(|a| a.ini()).collect::<Vec<_>>().join(", ")), v);
+    }
+
+    #[test]
+    fn old_names_move_and_keep_comments() {
+        let old = "[hotkeys]\ncapture = PrintScreen\nsnipping_restore = true\n\n[output]\n; where\nsave_dir = D:\\shots\nquick_save = true\n\n[upload]\nhost = uguu\nasked = true\n";
+        let new = rename_old_keys(old);
+        let kv = parse_kv(&new);
+        assert_eq!(kv.get("screenshots.save_dir").map(String::as_str), Some("D:\\shots"));
+        assert_eq!(kv.get("screenshots.quick_save").map(String::as_str), Some("true"));
+        assert_eq!(kv.get("state.snipping_restore").map(String::as_str), Some("true"));
+        assert_eq!(kv.get("state.upload_asked").map(String::as_str), Some("true"));
+        assert_eq!(kv.get("hotkeys.capture").map(String::as_str), Some("PrintScreen"));
+        assert!(!kv.keys().any(|k| k.starts_with("output.") || k == "hotkeys.snipping_restore" || k == "upload.asked"));
+        assert!(new.contains("[screenshots]\r\n; where\r\nsave_dir"));
+        assert_eq!(rename_old_keys(&new), new);
+    }
+
+    #[test]
+    fn a_fresh_file_needs_no_move() {
+        let fresh = default_ini();
+        assert_eq!(rename_old_keys(&fresh), fresh);
+        let kv = parse_kv(&fresh);
+        assert!(kv.contains_key("screenshots.save_mode") && kv.contains_key("state.upload_asked"));
     }
 }

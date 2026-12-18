@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-18
+
 ### Added
 
 - **Copy as soon as you select** (Settings > Capture, off by default): letting go of the mouse copies the

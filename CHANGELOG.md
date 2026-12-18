@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-18
+
+The release candidate for 1.0. If nothing serious turns up in the next weeks, this becomes 1.0.0 with no further
+changes beyond fixes. Installed copies on 0.4.x are not offered this version; install it from this page to try it.
+
 ### Added
 
 - When WispShot crashes, it keeps a short report on your PC (version, which part stopped and where; nothing from

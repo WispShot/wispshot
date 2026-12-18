@@ -79,6 +79,8 @@ A few things you won't find together anywhere else:
 - Move and resize the selection with handles or the arrow keys, with a live size label
 - Magnifier with the pixel color under the cursor (`C` copies it as `#RRGGBB`)
 - Copy without clicking first: press `Enter` and the window under the cursor is copied
+- Or skip the editor: with *Copy as soon as you select* on, the selection goes straight to the clipboard and the
+  notification opens it in the editor when you do want to draw on it
 
 **Annotate**
 - Rectangle, ellipse, arrow, line, pen, highlighter, text, numbered steps

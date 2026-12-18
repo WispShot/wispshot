@@ -143,6 +143,8 @@ pub struct Config {
     pub cursor: bool,
     pub magnifier: bool,
     pub detect_elements: bool,
+    /// Copy the selection as soon as it is made, without the editor; the notice opens it.
+    pub quick_copy: bool,
     /// Seconds the delayed capture waits.
     pub capture_delay: u32,
     /// OCR language: "auto" or a language tag such as "tr" or "en-US".
@@ -223,7 +225,8 @@ fn default_ini() -> String {
     );
     s += &format!("\n[record]\n; {}\nvideo_dir =\n; {}\nsave_mode = folder\nnotify = true\nfps = 30\ncursor = true\n; {}\nink_fade = true\n; {}\nformat = mp4\n; {}\ngif_fps = 15\ngif_width = 800\n", t("ini.video_dir"), t("ini.video_mode"), t("ini.ink_fade"), t("ini.video_format"), t("ini.gif"));
     s += &format!(
-        "\n[capture]\nmagnifier = true\n; {}\ndetect_elements = false\n; {}\ndelay = 3\n; {}\nocr_language = auto\n",
+        "\n[capture]\n; {}\nquick_copy = false\nmagnifier = true\n; {}\ndetect_elements = false\n; {}\ndelay = 3\n; {}\nocr_language = auto\n",
+        t("ini.quick_copy"),
         t("ini.detect"),
         t("ini.delay"),
         t("ini.ocr_language")
@@ -340,6 +343,7 @@ pub fn save(cfg: &Config) -> std::io::Result<()> {
         ("record", "fps", cfg.fps.to_string()),
         ("record", "cursor", tf(cfg.cursor)),
         ("record", "ink_fade", tf(cfg.ink_fade)),
+        ("capture", "quick_copy", tf(cfg.quick_copy)),
         ("capture", "magnifier", tf(cfg.magnifier)),
         ("capture", "detect_elements", tf(cfg.detect_elements)),
         ("capture", "delay", cfg.capture_delay.to_string()),
@@ -561,6 +565,7 @@ pub fn load() -> Config {
         gif_width: get("record.gif_width", "800").parse::<u32>().unwrap_or(800),
         fps: get("record.fps", "30").parse().unwrap_or(30),
         cursor: b("record.cursor", true),
+        quick_copy: b("capture.quick_copy", false),
         magnifier: b("capture.magnifier", true),
         detect_elements: b("capture.detect_elements", false),
         capture_delay: get("capture.delay", "3").parse::<u32>().unwrap_or(3).clamp(1, 60),

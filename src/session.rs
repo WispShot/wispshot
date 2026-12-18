@@ -80,7 +80,20 @@ pub fn run(kind: &str, veil: Option<HWND>, extra: &[String]) {
         });
 
         let started = match kind {
-            "record" => overlay::open(overlay::Mode::Record, cfg.magnifier, cfg.detect_elements, veil),
+            "record" => overlay::open(overlay::Mode::Record, cfg.magnifier, cfg.detect_elements, false, veil),
+            "edit" => match load_last(&last_path()) {
+                Some((img, at)) => {
+                    let ok = overlay::open_edit(img, at, veil);
+                    if !ok {
+                        notify("WispShot", t("quick.no_fit"));
+                    }
+                    ok
+                }
+                None => {
+                    notify("WispShot", t("quick.gone"));
+                    false
+                }
+            },
             "settings" => crate::settings::open(),
             "history" => crate::history::open(),
             // a history image pinned from the history window
@@ -95,11 +108,11 @@ pub fn run(kind: &str, veil: Option<HWND>, extra: &[String]) {
             },
             "delay" => {
                 let secs = extra.first().and_then(|s| s.parse().ok()).unwrap_or(cfg.capture_delay);
-                let (mag, deep) = (cfg.magnifier, cfg.detect_elements);
+                let (mag, deep, quick) = (cfg.magnifier, cfg.detect_elements, cfg.quick_copy);
                 crate::countdown::start(
                     secs,
                     Box::new(move || {
-                        if !overlay::open(overlay::Mode::Capture, mag, deep, None) {
+                        if !overlay::open(overlay::Mode::Capture, mag, deep, quick, None) {
                             poke();
                         }
                     }),
@@ -130,7 +143,7 @@ pub fn run(kind: &str, veil: Option<HWND>, extra: &[String]) {
                     false
                 }
             },
-            _ => overlay::open(overlay::Mode::Capture, cfg.magnifier, cfg.detect_elements, veil),
+            _ => overlay::open(overlay::Mode::Capture, cfg.magnifier, cfg.detect_elements, cfg.quick_copy, veil),
         };
         if !started {
             if let Some(v) = veil {
@@ -224,6 +237,17 @@ fn handle_done() {
                 let img = &img;
                 if !output::copy_image(app, img) {
                     notify("WispShot", t("err.clipboard_busy"));
+                } else if done.quick {
+                    // kept without the frame: the editor puts it on again when this copy is edited
+                    // (no notice if it could not be kept: a click would open nothing, or an older target)
+                    if done
+                        .img
+                        .as_ref()
+                        .is_some_and(|raw| save_last(&last_path(), raw, (done.rect.left, done.rect.top)))
+                    {
+                        ipc_send(IPC_LAST_FILE, crate::EDIT_MARK);
+                        notify(t("quick.copied"), t("quick.click_to_edit"));
+                    }
                 }
             }
         }
@@ -399,6 +423,34 @@ fn upload(app: HWND, img: &crate::img::Img) {
 }
 
 /// Raw hand-off file: i32 w, i32 h, then BGRA pixels. Deleted by the receiver.
+/// The last quick copy, for "edit the last screenshot": where it was taken and its pixels.
+pub fn last_path() -> std::path::PathBuf {
+    output::temp_dir().join("last-capture.raw")
+}
+
+fn save_last(path: &std::path::Path, img: &crate::img::Img, at: (i32, i32)) -> bool {
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let mut data = Vec::with_capacity(16 + img.px.len() * 4);
+    for v in [img.w, img.h, at.0, at.1] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    data.extend_from_slice(img.as_bytes());
+    std::fs::write(path, data).is_ok()
+}
+
+fn load_last(path: &std::path::Path) -> Option<(crate::img::Img, (i32, i32))> {
+    let data = std::fs::read(path).ok()?;
+    let n = |i: usize| Some(i32::from_le_bytes(data.get(i * 4..i * 4 + 4)?.try_into().ok()?));
+    let (w, h, x, y) = (n(0)?, n(1)?, n(2)?, n(3)?);
+    if w <= 0 || h <= 0 || data.len() != 16 + (w as usize * h as usize * 4) {
+        return None;
+    }
+    let px = data[16..].as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+    Some((crate::img::Img { w, h, px }, (x, y)))
+}
+
 fn handoff(kind: &str, img: &crate::img::Img, r: RECT) -> bool {
     let dir = output::temp_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -616,5 +668,25 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_capture_round_trip() {
+        let dir = std::env::temp_dir().join(format!("wisp-last-{}", std::process::id()));
+        let p = dir.join("last.raw");
+        let img = crate::img::Img { w: 3, h: 2, px: vec![1, 2, 3, 4, 5, 0xFF12_3456] };
+        assert!(save_last(&p, &img, (-1920, 40)));
+        let (back, at) = load_last(&p).expect("read back");
+        assert_eq!((back.w, back.h, back.px, at), (3, 2, img.px.clone(), (-1920, 40)));
+        // a cut-off file is refused, not misread
+        let data = std::fs::read(&p).unwrap();
+        std::fs::write(&p, &data[..data.len() - 4]).unwrap();
+        assert!(load_last(&p).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

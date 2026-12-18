@@ -123,6 +123,7 @@ enum Tg {
     VideoNotify,
     Cursor,
     InkFade,
+    QuickCopy,
     Magnifier,
     Detect,
     History,
@@ -193,7 +194,7 @@ const PAGES: [(&str, char); 6] = [
     ("page.about", '\u{E946}'),
 ];
 /// Every card the search can find: page, title, sentence, and its switch (shown in the result).
-const FINDABLE: [(usize, &str, &str, Option<Tg>); 31] = [
+const FINDABLE: [(usize, &str, &str, Option<Tg>); 32] = [
     (0, "keys.pause_fullscreen", "keys.pause_fullscreen_sub", Some(Tg::PauseFs)),
     (0, "keys.print", "keys.print_sub", Some(Tg::PrintKey)),
     (0, "keys.apps", "keys.apps_sub", None),
@@ -211,6 +212,7 @@ const FINDABLE: [(usize, &str, &str, Option<Tg>); 31] = [
     (2, "video.fps", "video.fps_sub", None),
     (2, "video.cursor", "", Some(Tg::Cursor)),
     (2, "video.fade", "video.fade_sub", Some(Tg::InkFade)),
+    (3, "capture.quick_copy", "capture.quick_copy_sub", Some(Tg::QuickCopy)),
     (3, "capture.magnifier", "capture.magnifier_sub", Some(Tg::Magnifier)),
     (3, "capture.detect", "capture.detect_sub", Some(Tg::Detect)),
     (3, "capture.delay", "capture.delay_sub", None),
@@ -671,6 +673,7 @@ impl St {
             Tg::VideoNotify => c.video_notify,
             Tg::Cursor => c.cursor,
             Tg::InkFade => c.ink_fade,
+            Tg::QuickCopy => c.quick_copy,
             Tg::Magnifier => c.magnifier,
             Tg::Detect => c.detect_elements,
             Tg::History => c.history,
@@ -961,6 +964,15 @@ impl St {
                 });
             }
             3 => {
+                card(
+                    self,
+                    &mut y,
+                    t("capture.quick_copy"),
+                    t("capture.quick_copy_sub"),
+                    140.0,
+                    &mut body,
+                    &mut |st, r, h| st.toggle(rt, r, Tg::QuickCopy, h),
+                );
                 card(
                     self,
                     &mut y,
@@ -1906,6 +1918,7 @@ impl St {
                     Tg::VideoNotify => c.video_notify = v,
                     Tg::Cursor => c.cursor = v,
                     Tg::InkFade => c.ink_fade = v,
+                    Tg::QuickCopy => c.quick_copy = v,
                     Tg::Magnifier => c.magnifier = v,
                     Tg::Detect => c.detect_elements = v,
                     Tg::History => c.history = v,

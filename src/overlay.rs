@@ -49,8 +49,10 @@ pub struct Done {
     pub text: String,
     /// Put the share frame around the result.
     pub frame: bool,
-    /// Comes from a pin (already in the history, if that is on).
+    /// Comes from a pin or is an unchanged earlier capture (already in the history, if that is on).
     pub from_pin: bool,
+    /// Copied straight from the selection: keep it so the notice can open it in the editor.
+    pub quick: bool,
 }
 
 thread_local! {
@@ -319,6 +321,10 @@ struct Ov {
     note: Option<String>,
     redacting: bool,
     frame: bool,
+    /// Copy as soon as a selection is made.
+    quick: bool,
+    /// Editing an earlier capture: the selection is that image and cannot move or change size.
+    locked: bool,
 }
 
 const WM_APP_INIT: u32 = WM_APP + 11;
@@ -341,14 +347,35 @@ fn tool_idx(t: Tool) -> usize {
     t as usize
 }
 
-pub fn open(mode: Mode, magnifier: bool, deep: bool, veil: Option<HWND>) -> bool {
+/// `quick`: copy the selection as soon as it is made, without the editor.
+pub fn open(mode: Mode, magnifier: bool, deep: bool, quick: bool, veil: Option<HWND>) -> bool {
+    open_with(mode, magnifier, deep, quick, veil, None)
+}
+
+/// The editor over an earlier capture, put back where it was taken (screen coordinates);
+/// the selection stays on it. False when it no longer fits on the screen.
+pub fn open_edit(img: Img, at: (i32, i32), veil: Option<HWND>) -> bool {
+    open_with(Mode::Capture, false, false, false, veil, Some((img, at)))
+}
+
+fn open_with(
+    mode: Mode,
+    magnifier: bool,
+    deep: bool,
+    quick: bool,
+    veil: Option<HWND>,
+    preset: Option<(Img, (i32, i32))>,
+) -> bool {
     if is_open() {
         return false;
     }
     crate::trace("open: begin");
+    let vs = capture::virtual_screen();
+    if preset.as_ref().is_some_and(|(img, _)| img.w > vs.right - vs.left || img.h > vs.bottom - vs.top) {
+        return false; // the session closes the veil
+    }
     // The screen grab (GDI readback, the slowest step) runs on a worker thread
     // while this thread builds the window, Direct2D target and font caches.
-    let vs = capture::virtual_screen();
     let grabber = std::thread::spawn(move || capture::grab_frame(vs));
     // Instant feedback: a dim veil that screen capture cannot see. Normally the
     // resident process already showed it the moment the hotkey fired.
@@ -436,6 +463,8 @@ pub fn open(mode: Mode, magnifier: bool, deep: bool, veil: Option<HWND>) -> bool
             note: None,
             redacting: false,
             frame: crate::config::frame_on(),
+            quick: quick && mode == Mode::Capture,
+            locked: false,
         });
         let raw = Box::into_raw(ov);
         let hwnd = CreateWindowExW(
@@ -472,6 +501,15 @@ pub fn open(mode: Mode, magnifier: bool, deep: bool, veil: Option<HWND>) -> bool
             destroy_veil();
             return false;
         };
+        let mut frame = frame;
+        if let Some((img, at)) = &preset {
+            // shifted back onto the screen if the monitors changed since (it fits: checked above)
+            let x = at.0.saturating_sub(ox).clamp(0, frame.w - img.w);
+            let y = at.1.saturating_sub(oy).clamp(0, frame.h - img.h);
+            frame.paste(img, x, y);
+            ov.sel = Some(RECT { left: x, top: y, right: x + img.w, bottom: y + img.h });
+            ov.locked = true;
+        }
         ov.gdi = Some(frame);
         ov.update_hover();
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -678,6 +716,15 @@ impl Ov {
 
     /// One row: the chosen tools, "more tools", colour, undo/redo, the chosen actions,
     /// "more", Close and Copy. Under the selection, or over it when there is no room.
+    /// The actions on the bar and those behind "more". An earlier capture cannot be recorded
+    /// or scrolled: the screen under it has changed since.
+    fn actions(&self) -> (Vec<Btn>, Vec<Btn>) {
+        let usable = |b: &Btn| !(self.locked && matches!(b, Btn::Record | Btn::Scroll));
+        let acts: Vec<Btn> = bar_lists().1.into_iter().filter(usable).collect();
+        let hidden = ALL_ACTIONS.iter().copied().filter(|a| usable(a) && !acts.contains(a)).collect();
+        (acts, hidden)
+    }
+
     fn toolbar(&self) -> Vec<(D2D_RECT_F, Btn)> {
         let Some(sel) = self.sel else { return vec![] };
         if !matches!(self.drag, Drag::None | Drag::Drawing { .. }) {
@@ -687,7 +734,8 @@ impl Ov {
         let bs = 32.0 * s;
         let gap = 6.0 * s;
         let sep = 9.0 * s;
-        let (tools, acts) = bar_lists();
+        let tools = bar_lists().0;
+        let (acts, hidden) = self.actions();
         let mut row: Vec<Option<(Btn, f32)>> = vec![];
         row.extend(tools.iter().map(|t| Some((Btn::Tool(*t), bs))));
         if tools.len() < ALL_TOOLS.len() {
@@ -699,10 +747,10 @@ impl Ov {
         }
         row.extend([Some((Btn::Undo, bs)), Some((Btn::Redo, bs)), None]);
         row.extend(acts.iter().map(|a| Some((*a, bs))));
-        if acts.len() < ALL_ACTIONS.len() {
+        if !hidden.is_empty() {
             row.push(Some((Btn::MoreActions, bs)));
         }
-        if !acts.is_empty() || acts.len() < ALL_ACTIONS.len() {
+        if !acts.is_empty() || !hidden.is_empty() {
             row.push(None);
         }
         row.extend([Some((Btn::Close, bs)), Some((Btn::Copy, self.copy_w()))]);
@@ -741,7 +789,7 @@ impl Ov {
         let ar = bar.iter().find(|(_, b)| *b == anchor)?.0;
         let s = self.scale;
         let (pad, bs) = (4.0 * s, 32.0 * s);
-        let (tools, acts) = bar_lists();
+        let tools = bar_lists().0;
         // item boxes relative to the panel's top-left corner
         let mut items: Vec<(D2D_RECT_F, Btn)> = vec![];
         let (w, h) = match pop {
@@ -762,7 +810,7 @@ impl Ov {
                 (pad * 2.0 + bs * PALETTE.len() as f32 + readout + 14.0 * s, pad * 2.0 + bs)
             }
             Pop::Actions => {
-                let hidden: Vec<Btn> = ALL_ACTIONS.iter().copied().filter(|a| !acts.contains(a)).collect();
+                let hidden = self.actions().1;
                 let rh = 30.0 * s;
                 let f = self.fmt_ui.as_ref()?;
                 let wide = hidden
@@ -816,7 +864,7 @@ impl Ov {
     }
 
     fn hit_edges(&self, x: i32, y: i32) -> u8 {
-        let Some(s) = self.sel else { return 0 };
+        let Some(s) = self.sel.filter(|_| !self.locked) else { return 0 };
         let t = (6.0 * self.scale) as i32;
         if x < s.left - t || x > s.right + t || y < s.top - t || y > s.bottom + t {
             return 0;
@@ -926,12 +974,14 @@ impl Ov {
                         label += "   ";
                         label += &if self.mode == Mode::Record {
                             t("editor.hint_record").to_string()
+                        } else if self.quick {
+                            t("editor.hint_quick").to_string()
                         } else {
                             tf("editor.hint_capture", &[&keys::label(K::Copy)])
                         };
                     }
                     self.label(rt, &label, f.left, f.top - 24.0 * s, true)?;
-                    if self.sel.is_some() {
+                    if self.sel.is_some() && !self.locked {
                         let hs = 3.5 * s.max(1.0);
                         let white = brush(rt, 0xFFFF_FFFF)?;
                         let (mx, my) = ((f.left + f.right) / 2.0, (f.top + f.bottom) / 2.0);
@@ -1456,8 +1506,19 @@ impl Ov {
     }
 
     fn finish(&mut self, action: Action) {
-        let mut done =
-            Done { action, img: None, rect: RECT::default(), text: String::new(), frame: self.frame, from_pin: false };
+        if self.locked && matches!(action, Action::Record | Action::Scroll) {
+            return;
+        }
+        let mut done = Done {
+            action,
+            img: None,
+            rect: RECT::default(),
+            text: String::new(),
+            frame: self.frame,
+            // an earlier capture left as it was is in the history already
+            from_pin: self.locked && self.items.is_empty(),
+            quick: self.quick && action == Action::Copy,
+        };
         if action == Action::CopyColor {
             let p = self.shot.img.get(self.mouse.0, self.mouse.1);
             done.text = format!("#{:06X}", p & 0xFF_FFFF);
@@ -1934,6 +1995,9 @@ impl Ov {
             self.drag = Drag::Drawing { x0: fx, y0: fy };
             return;
         }
+        if self.locked {
+            return;
+        }
         let e = self.hit_edges(x, y);
         if e != 0 && (self.tool == Tool::None || !self.inside_sel(x, y)) {
             self.drag = Drag::Resizing { edges: e };
@@ -2050,6 +2114,8 @@ impl Ov {
                         self.hover = None;
                         if self.mode == Mode::Record {
                             self.finish(Action::Record);
+                        } else if self.quick {
+                            self.finish(Action::Copy);
                         }
                     }
                 }
@@ -2148,10 +2214,10 @@ impl Ov {
             self.picked.clear();
         } else if self.tool != Tool::None {
             self.tool = Tool::None;
-        } else if self.sel.is_some() && self.items.is_empty() {
+        } else if self.sel.is_some() && self.items.is_empty() && !self.locked {
             self.sel = None;
             self.update_hover();
-        } else if self.sel.is_none() {
+        } else if self.sel.is_none() || self.locked && self.items.is_empty() {
             self.close();
         }
     }
@@ -2280,7 +2346,8 @@ impl Ov {
                 }
             }
             VK_RETURN => self.finish(Action::Copy),
-            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => {
+            // a locked selection is the earlier capture itself: it stays put
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !self.locked => {
                 let (dx, dy) = match vkk {
                     VK_LEFT => (-1, 0),
                     VK_RIGHT => (1, 0),
@@ -2357,11 +2424,14 @@ impl Ov {
                 }
                 self.picked = (0..self.items.len()).collect();
             }
-            K::SelectMonitor => {
+            K::SelectMonitor if !self.locked => {
                 let m = self.monitor_rect(self.mouse.0, self.mouse.1);
                 let full = RECT { left: 0, top: 0, right: self.shot.img.w, bottom: self.shot.img.h };
                 self.sel = Some(if self.sel == Some(m) { full } else { m });
                 self.hover = None;
+                if self.quick {
+                    self.finish(Action::Copy);
+                }
             }
             K::PickColor if self.sel.is_none() => self.finish(Action::CopyColor),
             K::Detect => {
@@ -2498,6 +2568,7 @@ impl Ov {
         }
         if self.sel.is_some() && self.inside_sel(x, y) {
             return match self.tool {
+                Tool::None if self.locked => IDC_ARROW,
                 Tool::None => IDC_SIZEALL,
                 Tool::Text => IDC_IBEAM,
                 _ => IDC_CROSS,

@@ -38,6 +38,7 @@ pub struct GdiFrame {
     pub bright: isize,
     bright_bits: usize,
     pub dim: isize,
+    dim_bits: usize,
 }
 unsafe impl Send for GdiFrame {}
 
@@ -46,6 +47,20 @@ impl GdiFrame {
         let n = (self.w * self.h) as usize;
         let src = unsafe { std::slice::from_raw_parts(self.bright_bits as *const u32, n) };
         Img { w: self.w, h: self.h, px: src.to_vec() }
+    }
+
+    /// Put an earlier capture back at (x, y) (it must fit), in both the normal and the dimmed copy.
+    pub fn paste(&mut self, img: &Img, x: i32, y: i32) {
+        let n = (self.w * self.h) as usize;
+        let bright = unsafe { std::slice::from_raw_parts_mut(self.bright_bits as *mut u32, n) };
+        let dim = unsafe { std::slice::from_raw_parts_mut(self.dim_bits as *mut u32, n) };
+        for (row, src) in img.px.chunks(img.w as usize).enumerate() {
+            let at = ((y + row as i32) * self.w + x) as usize;
+            bright[at..at + src.len()].copy_from_slice(src);
+            for (d, p) in dim[at..at + src.len()].iter_mut().zip(src) {
+                *d = (*p >> 1) & 0x007F_7F7F;
+            }
+        }
     }
 }
 
@@ -114,7 +129,14 @@ pub fn grab_frame(r: RECT) -> Option<GdiFrame> {
             let _ = DeleteObject(bright.into());
             return None;
         };
-        let frame = GdiFrame { w, h, bright: bright.0 as isize, bright_bits: bbits as usize, dim: dimb.0 as isize };
+        let frame = GdiFrame {
+            w,
+            h,
+            bright: bright.0 as isize,
+            bright_bits: bbits as usize,
+            dim: dimb.0 as isize,
+            dim_bits: dbits as usize,
+        };
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
         let old = SelectObject(mem, bright.into());
@@ -302,4 +324,33 @@ pub fn detect(windows: &[(isize, RECT, Vec<RECT>)], x: i32, y: i32, deep: bool) 
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_puts_the_image_in_both_copies() {
+        let (w, h) = (6, 4);
+        let (bright, bbits) = unsafe { dib(w, h) }.unwrap();
+        let (dim, dbits) = unsafe { dib(w, h) }.unwrap();
+        let mut f = GdiFrame {
+            w,
+            h,
+            bright: bright.0 as isize,
+            bright_bits: bbits as usize,
+            dim: dim.0 as isize,
+            dim_bits: dbits as usize,
+        };
+        let img = Img { w: 2, h: 2, px: vec![0x00FF_FFFF, 0x0020_4060, 0x0000_0002, 0x0010_0000] };
+        f.paste(&img, 3, 1);
+        let all = f.to_img();
+        assert_eq!(all.get(3, 1), 0x00FF_FFFF);
+        assert_eq!(all.get(4, 2), 0x0010_0000);
+        assert_eq!(all.get(5, 1), 0);
+        let d = unsafe { std::slice::from_raw_parts(dbits as *const u32, (w * h) as usize) };
+        assert_eq!(d[(w + 3) as usize], 0x007F_7F7F);
+        assert_eq!(d[(w + 4) as usize], 0x0010_2030);
+    }
 }

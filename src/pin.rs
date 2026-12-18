@@ -295,6 +295,7 @@ unsafe fn command(hwnd: HWND, id: usize) {
                     text: String::new(),
                     frame: crate::config::frame_on(),
                     from_pin: true,
+                    quick: false,
                 })
             });
             if let Some(app) = crate::app_hwnd() {

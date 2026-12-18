@@ -81,6 +81,8 @@ Başka bir araçta bir arada bulamayacağınız birkaç şey:
 - Seçimi tutamaçlarla ya da ok tuşlarıyla taşıyıp boyutlandırma, anlık boyut etiketi
 - Büyüteç ve imlecin altındaki pikselin rengi (`C` rengi `#RRGGBB` olarak kopyalar)
 - Tıklamadan kopyalama: `Enter`'a basın, imlecin altındaki pencere kopyalanır
+- Ya da düzenleyiciyi atlayın: *Seçince hemen kopyala* açıkken seçim doğrudan panoya gider; üzerine çizmek
+  isterseniz bildirime tıklayınca düzenleyicide açılır
 
 **Üzerine çizme**
 - Dikdörtgen, elips, ok, çizgi, kalem, fosforlu kalem, metin, numaralı adım

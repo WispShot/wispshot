@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Copy as soon as you select** (Settings > Capture, off by default): letting go of the mouse copies the
+  selection right away, without the editor. To edit it after all, click the notification that follows, or
+  *Edit the last screenshot* in the tray menu: the editor opens with the image where it was taken.
+
 ## [0.4.4] - 2026-11-24
 
 ### Added

@@ -140,6 +140,7 @@ const CMD_HISTORY: usize = 113;
 const CMD_SPONSOR: usize = 114;
 /// Download and install the newer version the daily check found.
 const CMD_UPDATE: usize = 115;
+const CMD_EDIT_LAST: usize = 116;
 
 // session -> resident messages (WM_COPYDATA dwData)
 pub const IPC_NOTIFY: usize = 1;
@@ -195,6 +196,8 @@ const TIMER_TRAY: usize = 6;
 static TRAY_TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// The balloon click target of an update notice.
 const UPDATE_MARK: &str = "wispshot:update";
+/// The balloon click target of a quick copy: open it in the editor.
+pub const EDIT_MARK: &str = "wispshot:edit";
 
 thread_local! {
     /// When the last countdown session was started (it takes a moment to show its window).
@@ -770,6 +773,11 @@ fn tray_menu() {
     rows.extend([
         item(CMD_PIN, '\u{E718}', t("menu.pin_clipboard"), &cfg.key_label(K::PinClipboard)),
         item(CMD_CLOSEPINS, '\u{E77A}', t("menu.close_pins"), ""),
+    ]);
+    if cfg.quick_copy && session::last_path().exists() {
+        rows.push(item(CMD_EDIT_LAST, '\u{E70F}', t("menu.edit_last"), ""));
+    }
+    rows.extend([
         item(CMD_HISTORY, '\u{E81C}', t("menu.history"), ""),
         Row::Sep,
         item(CMD_SHOTS, '\u{E91B}', t("menu.shots_folder"), ""),
@@ -1040,6 +1048,7 @@ fn command(id: usize) {
             None => spawn_session("record"),
         },
         CMD_PIN => spawn_session("pin"),
+        CMD_EDIT_LAST => spawn_session("edit"),
         CMD_CLOSEPINS => close_all_pins(),
         CMD_SHOTS => open_path(&cfg.save_dir, false),
         CMD_VIDEOS => open_path(&cfg.video_dir, false),
@@ -1139,6 +1148,8 @@ unsafe extern "system" fn app_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         let s = p.to_string_lossy();
                         if s == UPDATE_MARK {
                             command(CMD_UPDATE);
+                        } else if s == EDIT_MARK {
+                            command(CMD_EDIT_LAST);
                         } else if s.starts_with("https://") || s.starts_with("http://") || s.starts_with("ms-settings:")
                         {
                             // an uploaded capture: open its link
@@ -1232,7 +1243,7 @@ unsafe extern "system" fn app_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 // what a click on the next notice opens: only an upload link or a file that exists
                 // (any program on the desktop can send this message)
                 IPC_LAST_FILE
-                    if is_link(&s) || {
+                    if s == EDIT_MARK || is_link(&s) || {
                         let p = std::path::Path::new(&s);
                         p.is_absolute() && !s.contains('"') && p.exists()
                     } =>

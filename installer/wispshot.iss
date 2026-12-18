@@ -4,6 +4,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; Windows file versions are numbers only: 1.0.0-rc.1 -> 1.0.0
+#ifndef NumVersion
+  #define NumVersion AppVersion
+#endif
 #ifndef SrcDir
   #define SrcDir "..\target\release"
 #endif
@@ -34,7 +38,7 @@ Compression=lzma2/max
 SolidCompression=yes
 OutputDir=..\dist
 OutputBaseFilename=WispShot-{#AppVersion}-setup-x64
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumVersion}
 VersionInfoProductName=WispShot
 CloseApplications=no
 

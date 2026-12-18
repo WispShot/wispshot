@@ -31,7 +31,7 @@ if (-not $Iscc) {
 }
 if (-not $Iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
 $src = (Resolve-Path (Split-Path $Exe -Parent)).Path
-& $Iscc /Q "/DAppVersion=$ver" "/DSrcDir=$src" installer/wispshot.iss
+& $Iscc /Q "/DAppVersion=$ver" "/DNumVersion=$($ver -replace '-.*')" "/DSrcDir=$src" installer/wispshot.iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 Remove-Item $stage -Recurse -Force
 

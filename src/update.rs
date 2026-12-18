@@ -12,10 +12,15 @@ use std::path::PathBuf;
 
 const REPO: &str = "https://github.com/WispShot/wispshot";
 
-/// "0.4.1" / "v0.4.1" -> (0, 4, 1)
-fn parse(v: &str) -> Option<(u32, u32, u32)> {
-    let mut it = v.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
-    let r = (it.next()??, it.next()??, it.next()??);
+/// "0.4.1" / "v0.4.1" -> (0, 4, 1, MAX); "1.0.0-rc.2" -> (1, 0, 0, 2), older than "1.0.0"
+fn parse(v: &str) -> Option<(u32, u32, u32, u32)> {
+    let v = v.trim().trim_start_matches('v');
+    let (core, rc) = match v.split_once('-') {
+        Some((core, pre)) => (core, pre.strip_prefix("rc.")?.parse::<u32>().ok()?),
+        None => (v, u32::MAX),
+    };
+    let mut it = core.split('.').map(|p| p.parse::<u32>().ok());
+    let r = (it.next()??, it.next()??, it.next()??, rc);
     it.next().is_none().then_some(r)
 }
 
@@ -281,7 +286,10 @@ mod tests {
 
     #[test]
     fn versions_and_sums() {
-        assert_eq!(parse("v0.4.1"), Some((0, 4, 1)));
+        assert_eq!(parse("v0.4.1"), Some((0, 4, 1, u32::MAX)));
+        assert!(parse("1.0.0-rc.1") < parse("1.0.0-rc.2") && parse("1.0.0-rc.2") < parse("1.0.0"));
+        assert!(parse("0.4.5") < parse("1.0.0-rc.1"));
+        assert_eq!(parse("1.0.0-beta"), None);
         assert_eq!(parse("1.2"), None);
         assert_eq!(parse("1.2.3.4"), None);
         assert!(newer("99.0.0"));

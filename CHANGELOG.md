@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- When WispShot crashes, it keeps a short report on your PC (version, which part stopped and where; nothing from
+  your screen) and shows a notification. Clicking it opens a GitHub issue with the report filled in, so you can
+  read it and decide whether to send it. Nothing is sent by itself.
+- PRIVACY.md and SECURITY.md, and issue forms for bug reports and ideas.
+
 ## [0.4.5] - 2026-12-18
 
 ### Added

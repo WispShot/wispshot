@@ -98,6 +98,8 @@ ocr.hint_body = Windows reads {0} letters wrong without it. Click here, open {0}
 ocr.no_text = No text found.
 
 # ---- notifications and errors
+crash.title = WispShot closed unexpectedly
+crash.body = Click to report it on GitHub. You'll see the report before you send it.
 quick.copied = Copied to the clipboard
 quick.click_to_edit = Click here to edit it.
 quick.gone = The last screenshot is no longer available.

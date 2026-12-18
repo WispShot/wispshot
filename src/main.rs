@@ -15,6 +15,7 @@ mod apps;
 mod capture;
 mod config;
 mod countdown;
+mod crash;
 mod frame;
 mod gfx;
 mod gif;
@@ -155,6 +156,8 @@ pub const IPC_HOTKEYS: usize = 6;
 pub const IPC_OCR_HINT: usize = 7;
 /// `--update check` found a newer version (it follows).
 pub const IPC_UPDATE: usize = 8;
+/// A session crashed and left a report (crash.rs).
+pub const IPC_CRASH: usize = 9;
 /// The OCR language hint was shown since the tray started (once is enough).
 static OCR_HINTED: AtomicBool = AtomicBool::new(false);
 
@@ -231,16 +234,19 @@ fn main() {
     if args.first().map(|s| s.as_str()) == Some("--update") {
         // like a session: its notices go through the tray
         IS_SESSION.store(true, Ordering::Relaxed);
+        crash::install("update");
         std::process::exit(update::run(args.get(1).map(|s| s.as_str()).unwrap_or("check")));
     }
     if args.first().map(|s| s.as_str()) == Some("--session") {
         IS_SESSION.store(true, Ordering::Relaxed);
+        crash::install(args.get(1).map(|s| s.as_str()).unwrap_or("capture"));
         let veil = args.get(2).and_then(|s| s.parse::<isize>().ok()).filter(|v| *v != 0).map(|v| HWND(v as *mut _));
         // paths may contain upper-case letters: re-read the raw (not lower-cased) extras
         let extra: Vec<String> = std::env::args().skip(4).collect();
         session::run(args.get(1).map(|s| s.as_str()).unwrap_or("capture"), veil, &extra);
         return;
     }
+    crash::install("tray");
     resident(args);
 }
 
@@ -327,6 +333,7 @@ fn resident(args: Vec<String>) {
         watch_fullscreen();
         output::clean_temp();
         update::clean_temp();
+        offer_crash_report();
         if cmd != 0 {
             let _ = PostMessageW(Some(hwnd), WM_APP_CMD, WPARAM(cmd), LPARAM(0));
         }
@@ -646,6 +653,12 @@ pub fn notify(title: &str, text: &str) {
         return;
     }
     let Some(app) = app_hwnd() else { return };
+    // a later notice must not open the crash report when it is clicked
+    with(|st| {
+        if st.last_file.as_deref() == Some(std::path::Path::new(crash::MARK)) {
+            st.last_file = None;
+        }
+    });
     let mut nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: app,
@@ -658,6 +671,15 @@ pub fn notify(title: &str, text: &str) {
     copy_w(&mut nid.szInfo, text);
     unsafe {
         let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+}
+
+/// A crash report is waiting (this run or a session's): one notice; a click opens the GitHub issue page.
+fn offer_crash_report() {
+    if crash::take() {
+        notify(t("crash.title"), t("crash.body"));
+        // after notify, which drops an older crash target
+        with(|st| st.last_file = Some(PathBuf::from(crash::MARK)));
     }
 }
 
@@ -1150,6 +1172,11 @@ unsafe extern "system" fn app_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                             command(CMD_UPDATE);
                         } else if s == EDIT_MARK {
                             command(CMD_EDIT_LAST);
+                        } else if s == crash::MARK {
+                            if let Some(u) = crash::issue_url() {
+                                let u = output::wide(&u);
+                                ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL);
+                            }
                         } else if s.starts_with("https://") || s.starts_with("http://") || s.starts_with("ms-settings:")
                         {
                             // an uploaded capture: open its link
@@ -1233,6 +1260,7 @@ unsafe extern "system" fn app_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     with(|st| st.last_file = Some(PathBuf::from("ms-settings:regionlanguage")));
                     notify(&tf("ocr.hint_title", &[&s]), &tf("ocr.hint_body", &[&s]));
                 }
+                IPC_CRASH => offer_crash_report(),
                 IPC_REC_ON | IPC_REC_OFF => {
                     with(|st| st.recording = cds.dwData == IPC_REC_ON);
                     if with(|st| st.suspended) == Some(true) {

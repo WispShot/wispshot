@@ -97,6 +97,8 @@ ocr.hint_body = Bu paket olmadan Windows {0} harfleri yanlış okur. Buraya tık
 ocr.no_text = Metin bulunamadı.
 
 # ---- bildirimler ve hatalar
+crash.title = WispShot beklenmedik şekilde kapandı
+crash.body = GitHub'da bildirmek için tıklayın. Göndermeden önce raporu görebilirsiniz.
 quick.copied = Panoya kopyalandı
 quick.click_to_edit = Düzenlemek için tıklayın.
 quick.gone = Son ekran görüntüsü artık yok.

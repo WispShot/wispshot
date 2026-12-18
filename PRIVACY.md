@@ -11,6 +11,11 @@ ads, and it never sends your screenshots, recordings or settings anywhere unless
 - Settings are in `wispshot.ini`, next to the program or in `%APPDATA%\WispShot`.
 - Temporary files (for example the last quick copy, so you can still edit it) are in `%TEMP%\WispShot`; WispShot
   deletes the ones older than a day when it starts.
+- If WispShot crashes, a short report (the version, which part of WispShot stopped and where in the code; no
+  images and no text from your screen) is written to `%LOCALAPPDATA%\WispShot\crash.txt`. It is not sent anywhere.
+  A notification offers to open a GitHub issue page with the report filled in; you see it there and decide whether
+  to send it. An error message in it can name a file path (which may include your Windows user name): look before
+  you send, and remove what you don't want public.
 
 ## When WispShot uses the internet
 

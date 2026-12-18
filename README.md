@@ -71,6 +71,11 @@ A few things you won't find together anywhere else:
 - **Small and quiet, and stays current.** About 2 MB of memory while idle; once a day it asks GitHub for a new
   version and installs it in one click after checking its SHA-256.
 
+## Privacy
+
+No account, no telemetry. WispShot only goes online to check for updates (can be turned off) and when you
+press *Upload*. Details: [PRIVACY.md](PRIVACY.md).
+
 ## Features
 
 **Capture**

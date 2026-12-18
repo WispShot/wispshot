@@ -73,6 +73,11 @@ Başka bir araçta bir arada bulamayacağınız birkaç şey:
 - **Küçük, sessiz ve güncel.** Beklerken yaklaşık 2 MB bellek; günde bir kez GitHub'a yeni sürüm var mı diye sorar,
   SHA-256 ile doğruladıktan sonra tek tıkla kurar.
 
+## Gizlilik
+
+Hesap yok, telemetri yok. WispShot internete yalnızca güncelleme kontrolü için (kapatılabilir) ve siz
+*Yükle*'ye bastığınızda çıkar. Ayrıntılar: [PRIVACY.md](PRIVACY.md).
+
 ## Özellikler
 
 **Yakalama**

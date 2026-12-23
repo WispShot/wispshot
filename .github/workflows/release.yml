@@ -15,7 +15,7 @@ jobs:
   release:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Tag matches Cargo.toml
         shell: pwsh
@@ -25,7 +25,7 @@ jobs:
 
       - name: MinGW-w64 (UCRT) for dlltool and windres
         id: msys2
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
           update: false
@@ -59,7 +59,7 @@ jobs:
 
       - name: Build provenance
         if: ${{ !github.event.repository.private }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.zip

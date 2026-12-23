@@ -30,7 +30,7 @@ jobs:
           exit 0
 
       - if: steps.known.outputs.known == 'true'
-        uses: vedantmgoyal9/winget-releaser@v2
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: WispShot.WispShot
           installers-regex: '-setup-x64\.exe$'

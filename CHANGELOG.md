@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- *Hide sensitive info* (`Ctrl+B`) covers what it finds with solid grey instead of blurring it. The Blur and Pixelate
+  tools stay as they were.
+- *Hide sensitive info* finds more: phone numbers written as 532 123 45 67, ten-digit numbers on a line that says
+  phone, and API keys inside a longer word (`NAME=key`, in quotes, in a link).
+- Copy, save, pin and upload wait until the search for sensitive info is done.
+
 ### Fixed
 
 - The arrow keys no longer move or stretch the selection past the edge of the screen.

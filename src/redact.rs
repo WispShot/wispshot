@@ -1,11 +1,11 @@
 //! "Hide sensitive info": finds e-mail addresses, phone numbers, IBANs, card
 //! numbers, Turkish ID and tax numbers and API keys / tokens in OCR output and returns
-//! the boxes to blur. Checksums (IBAN mod 97, Luhn, T.C. kimlik, VKN) keep numbers
+//! the boxes to hide. Checksums (IBAN mod 97, Luhn, T.C. kimlik, VKN) keep numbers
 //! that only look similar from being hidden; phones and tokens use shape rules.
 
 use crate::ocr::Word;
 
-/// Boxes (left, top, right, bottom) to blur, in the OCR image's pixels.
+/// Boxes (left, top, right, bottom) to hide, in the OCR image's pixels.
 pub fn find(lines: &[Vec<Word>]) -> Vec<[f32; 4]> {
     let mut out = vec![];
     for line in lines {
@@ -28,8 +28,10 @@ pub fn find(lines: &[Vec<Word>]) -> Vec<[f32; 4]> {
             }
         }
         let ib = ibans(&s);
-        // digits inside an IBAN are not a phone number of their own
-        hits.extend(numbers(&s).into_iter().filter(|&(a, b)| !ib.iter().any(|&(x, y)| x < b && a < y)));
+        // digits inside an IBAN are not a number of their own, nor the start of the next one
+        let mut no_iban = s.clone();
+        ib.iter().for_each(|&(a, b)| no_iban[a..b].fill('x'));
+        hits.extend(numbers(&no_iban, mentions_phone(line)));
         hits.extend(ib);
         // a tax number only where the line says so: one check digit lets 1 in 10 random numbers through
         if mentions_tax(line) {
@@ -73,19 +75,43 @@ fn is_email(w: &str) -> bool {
     !user.is_empty() && !name.is_empty() && tld.len() >= 2 && tld.chars().all(|c| c.is_alphabetic())
 }
 
-/// API keys, tokens, secrets: known prefixes, or a long random-looking run.
+/// API keys, tokens, secrets: known prefixes, or a long random-looking run. Both are also
+/// looked for inside the word: NAME=key, "name":"key", https://host/?token=key.
 fn is_token(w: &str) -> bool {
-    let w = trim(w);
     const PREFIXES: [&str; 12] =
         ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghs_", "github_pat_", "xox", "AKIA", "AIza", "eyJ"];
-    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '=');
-    if w.contains("://") || w.contains('@') || !w.chars().all(ok) {
-        return false;
-    }
-    if w.len() >= 16 && PREFIXES.iter().any(|p| w.starts_with(p)) {
+    let known = |p: &str| p.len() >= 16 && PREFIXES.iter().any(|x| p.starts_with(x));
+    let sep = |c: char| "=:?&#@,;|$\\\"'`“”‘’()<>[]{}".contains(c);
+    let whole = trim(w);
+    if known(whole) || looks_random(whole) {
         return true;
     }
-    if w.len() < 24 {
+    // inside a word a digit is needed as well: /sk-learn-tutorial-intro is an ordinary link
+    if w.split(|c| sep(c) || c == '/').map(trim).any(|p| known(p) && p.contains(|c: char| c.is_ascii_digit())) {
+        return true;
+    }
+    let random = |part: &str| {
+        // %2F and the like stand for one sign each and say nothing about the rest
+        let mut bits = part.split('%');
+        let mut part = bits.next().unwrap_or("").to_string();
+        bits.for_each(|b| part.push_str(b.get(2..).unwrap_or("")));
+        // 3000/org/repo is what follows the colon of localhost:3000/org/repo
+        let port =
+            |p: &str| p.split_once('/').is_some_and(|(n, _)| n.len() > 1 && n.bytes().all(|b| b.is_ascii_digit()));
+        part.split(sep).any(|p| !port(p) && looks_random(p))
+    };
+    // the host and path of a link may look random (a commit); its login, its query and the text
+    // around it are searched
+    let Some((before, link)) = w.split_once("://") else { return random(w) };
+    let (host, path) = link.split_at(link.find(['/', '?', '#', '"', '\'', ',', ';']).unwrap_or(link.len()));
+    let login = host.rsplit_once('@').map_or("", |(l, _)| l);
+    let rest = path.find(['?', '#', '"', '\'', ',', ';']).map_or("", |i| &path[i..]);
+    [before, login, rest].into_iter().any(random)
+}
+
+fn looks_random(w: &str) -> bool {
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '=');
+    if w.len() < 24 || !w.chars().all(ok) {
         return false;
     }
     // a file name (report_2026_Final.docx) is not a secret
@@ -125,7 +151,8 @@ fn is_token(w: &str) -> bool {
 /// Digit runs across words (with spaces, dashes, dots, parentheses): cards, IDs, phones.
 /// When a whole run is not one, shorter stretches of its words are tried, so a number
 /// next to another one ("TC: 10000000146 1500 TL", a card and its CVV) is still found.
-fn numbers(s: &[char]) -> Vec<(usize, usize)> {
+/// `label`: the line says that it has a phone number.
+fn numbers(s: &[char], label: bool) -> Vec<(usize, usize)> {
     let mut out = vec![];
     let mut i = 0;
     while i < s.len() {
@@ -153,25 +180,30 @@ fn numbers(s: &[char]) -> Vec<(usize, usize)> {
             }
             a += word.len() + 1;
         }
-        let mut w = 0;
-        while w < words.len() {
-            match (w..words.len()).rev().find(|&e| is_number(&s[words[w].0..words[e].1])) {
-                Some(e) => {
-                    out.push((words[w].0, words[e].1));
-                    w = e + 1;
+        // from every word: a shape that fits by chance (a row number and half a card) must not
+        // use up the digits of a real one. Of matches that overlap, all is hidden
+        let mut hits: Vec<(usize, usize)> = vec![];
+        for w in 0..words.len() {
+            if let Some(e) = longest(s, &words, w, |r, d| luhn_card(r, d) || tc_kimlik(d) || phone(r, d, label)) {
+                match hits.last_mut() {
+                    Some(l) if w < l.1 => l.1 = l.1.max(e),
+                    _ => hits.push((w, e)),
                 }
-                None => w += 1,
             }
         }
+        out.extend(hits.into_iter().map(|(a, b)| (words[a].0, words[b - 1].1)));
         i = end.max(i + 1);
     }
     out
 }
 
-fn is_number(run: &[char]) -> bool {
-    let run: String = run.iter().collect();
-    let digits: Vec<u8> = run.bytes().filter(|b| b.is_ascii_digit()).map(|b| b - b'0').collect();
-    luhn_card(&run, &digits) || tc_kimlik(&digits) || phone(&run, &digits)
+/// The end (last + 1) of the longest stretch of `words` (char ranges in `s`) from `w` on that passes `ok`.
+fn longest(s: &[char], words: &[(usize, usize)], w: usize, ok: impl Fn(&str, &[u8]) -> bool) -> Option<usize> {
+    (w + 1..=words.len()).rev().find(|&e| {
+        let run: String = s[words[w].0..words[e - 1].1].iter().collect();
+        let digits: Vec<u8> = run.bytes().filter(|b| b.is_ascii_digit()).map(|b| b - b'0').collect();
+        ok(&run, &digits)
+    })
 }
 
 /// Lengths of the digit groups in a run.
@@ -220,6 +252,15 @@ fn mentions_tax(line: &[Word]) -> bool {
     })
 }
 
+/// The line names a phone number ("Tel:", "Telefon No", "Cep", "GSM").
+fn mentions_phone(line: &[Word]) -> bool {
+    line.iter().flat_map(|(w, _)| w.split(|c: char| !c.is_alphabetic() && c != '\u{307}')).any(|w| {
+        let w = w.to_lowercase().replace('\u{307}', ""); // İ in lower case is i + a dot mark
+        matches!(w.as_str(), "tel" | "cep" | "gsm" | "phone" | "telephone" | "mobile" | "mobil" | "whatsapp")
+            || w.starts_with("telefon")
+    })
+}
+
 /// Vergi kimlik numarası: 10 digits, the last one a check digit.
 fn vkn(d: &[u8]) -> bool {
     if d.len() != 10 {
@@ -250,9 +291,15 @@ fn tc_kimlik(d: &[u8]) -> bool {
     d[9] == d10 && d[10] == d11
 }
 
-fn phone(run: &str, d: &[u8]) -> bool {
+fn phone(run: &str, d: &[u8], label: bool) -> bool {
     if !(10..=13).contains(&d.len()) {
         return false;
+    }
+    let g = groups(run);
+    // a mobile number as 3-3-2-2 (532 123 45 67); IP addresses and most table rows start differently.
+    // Ten digits in one block could be any number: only where the line says phone
+    if g == [3, 3, 2, 2] && (label || d[0] == 5) || label && g == [10] {
+        return true;
     }
     // 0.0000000001 or +1000000000 are amounts, not phone numbers
     let mut seen = [false; 10];
@@ -261,7 +308,6 @@ fn phone(run: &str, d: &[u8]) -> bool {
         return false;
     }
     // a date in front (01.02.2026 1234, 01.02.26 123456)
-    let g = groups(run);
     if g.len() >= 3 && g[0] <= 2 && g[1] <= 2 && (g[2] == 4 || g[2] == 2) {
         return false;
     }
@@ -379,6 +425,97 @@ mod tests {
         assert_eq!(hidden(&["Kimlik", "No:", "3982597912"]).len(), 1);
         assert_eq!(hidden(&["Kimlik", "no", "10000000146"]).len(), 1);
         assert_eq!(hidden(&["VERGİ", "NO", "1234567890"]).len(), 1);
+    }
+
+    #[test]
+    fn a_phone_shape_does_not_use_up_a_card() {
+        // the row number and the first half of the card look like a phone: the whole card goes, with it
+        assert_eq!(hidden(&["01", "4539", "1488", "0343", "6467"]), vec![[0.0, 0.0, 48.0, 10.0]]);
+        assert_eq!(hidden(&["05", "10000000146"]), vec![[0.0, 0.0, 18.0, 10.0]]);
+        // what is left of the run is still searched for a phone
+        assert_eq!(hidden(&["10000000146", "0532", "123", "45", "67"]).len(), 2);
+        assert_eq!(hidden(&["0532", "123", "45", "67", "10000000146"]).len(), 2);
+    }
+
+    #[test]
+    fn a_chance_checksum_leaves_no_digits_readable() {
+        // eleven digits across the two phones pass as a T.C. number
+        assert_eq!(hidden(&["0532", "764", "83", "42", "0533", "221", "80", "50"]), vec![[0.0, 0.0, 78.0, 10.0]]);
+        // with 1005 in front, the first sixteen digits pass Luhn too: hide both readings
+        assert_eq!(hidden(&["1005", "4539", "1488", "0343", "6467"]), vec![[0.0, 0.0, 48.0, 10.0]]);
+        assert_eq!(hidden(&["TC", "100", "000", "001", "46"]), vec![[10.0, 0.0, 48.0, 10.0]]);
+    }
+
+    #[test]
+    fn a_phone_after_a_card_is_hidden_whole() {
+        // the end of the card and the start of the phone pass Luhn together
+        assert_eq!(hidden(&["4111", "1111", "1111", "1111", "0532", "103", "45", "67"]), vec![[0.0, 0.0, 78.0, 10.0]]);
+    }
+
+    #[test]
+    fn a_card_after_an_iban_is_found() {
+        let l = ["ES91", "2100", "0418", "4502", "0005", "1332", "4539", "1085", "0343", "6464"];
+        assert_eq!(hidden(&l), vec![[60.0, 0.0, 98.0, 10.0], [0.0, 0.0, 58.0, 10.0]]);
+    }
+
+    #[test]
+    fn finds_phones_without_a_leading_zero() {
+        assert_eq!(hidden(&["532", "123", "45", "67"]), vec![[0.0, 0.0, 38.0, 10.0]]);
+        assert_eq!(hidden(&["532-123-45-67"]).len(), 1);
+        // only three different digits
+        assert_eq!(hidden(&["532", "222", "33", "55"]).len(), 1);
+        assert_eq!(hidden(&["Tel:", "5322223355"]).len(), 1);
+        for label in ["Tel", "Tel:", "Telefon:", "TELEFON", "Cep", "GSM:", "Phone", "Mobile:", "MOBİL"] {
+            assert_eq!(hidden(&[label, "5321234567"]), vec![[10.0, 0.0, 18.0, 10.0]], "{label}");
+        }
+        assert_eq!(hidden(&["Tel:5321234567"]).len(), 1);
+        // no label: any ten digits; a dotted 3-3-2-2 that is an IP address
+        assert!(hidden(&["Sipariş", "5321234567"]).is_empty());
+        assert!(hidden(&["Hotel", "5321234567"]).is_empty());
+        assert!(hidden(&["192.168.10.25"]).is_empty());
+        // a table row; with a label it is a phone
+        assert!(hidden(&["120", "350", "45", "20"]).is_empty());
+        assert_eq!(hidden(&["Tel", "212", "456", "78", "90"]).len(), 1);
+    }
+
+    #[test]
+    fn finds_keys_inside_a_word() {
+        for w in [
+            "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+            "GITHUB_TOKEN=\"ghp_a1B2c3D4e5F6g7H8i9J0\"",
+            "token:'ghp_a1B2c3D4e5F6g7H8i9J0'",
+            "KEY=“AKIAIOSFODNN7EXAMPLE”",
+            "{\"key\":\"sk-proj-a1B2c3D4e5F6g7H8\"}",
+            "https://example.com/api?key=AIzaSyA1b2C3d4E5f6G7h8&x=1",
+            "https://user:ghp_a1B2c3D4e5F6g7H8i9J0@github.com/org/repo",
+            "https://example.com/hook/xoxb-123456789012-abcdef",
+            "SECRET=\"Xk9mQ2vL7pR4tW8zB3nH6jF1\"",
+            "https://example.com/?token=Xk9mQ2vL7pR4tW8zB3nH6jF1",
+            "postgres://user:Xk9mQ2vL7pR4tW8zB3nH6jF1@db.example.com:5432/app",
+            "...ghp_a1B2c3D4e5F6g7H8",
+            "https://app.example/cb?code=4/0AX4XfWhk9mQ2vL7pR4tW8zB3nH6jF1",
+            "\"refresh_token\":\"1//0gXk9mQ2vL7pR4tW8zB3nH6jF1\"",
+            "{\"url\":\"https://example.com\",\"secret\":\"Xk9mQ2vL7pR4tW8zB3nH6jF1\"}",
+            "https://example.com/a,token=Xk9mQ2vL7pR4tW8zB3nH6jF1",
+            "https://example.com/?sig=Xk9mQ2vL7pR4tW8zB3nH6jF1%2Bq8Z%3D",
+            "token|ghp_a1B2c3D4e5F6g7H8i9J0|",
+            "SECRET=\"/Xk9mQ2vL7pR4tW8zB3nH6jF1\"",
+            "eyJhbGci/OiJIUzI1NiJ9abc",
+        ] {
+            assert_eq!(hidden(&[w]).len(), 1, "{w}");
+        }
+        for w in [
+            "https://gitlab.com/org/repo/commit/a1B2c3D4e5F6g7H8?file=main.rs",
+            "https://example.com/?file=MyReport_2026_Final_Version3.docx",
+            "sha256:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0",
+            "path=/Users/Efe/Documents/Projects2026",
+            "http://localhost:3000/org/repo/commit/a1B2c3D4e5F6g7H8",
+            "https://example.com/?q=T%C3%BCrk%C3%A7e%20ekran%20g%C3%B6r%C3%BCnt%C3%BCs%C3%BC",
+            "localhost:3000/org/repo/commit/a1B2c3D4e5F6g7H8",
+            "https://scikit.org/sk-learn-tutorial-intro",
+        ] {
+            assert!(hidden(&[w]).is_empty(), "{w}");
+        }
     }
 
     #[test]

@@ -66,7 +66,7 @@ Başka bir araçta bir arada bulamayacağınız birkaç şey:
   küçük ekran yazılarını önce büyütür: İngilizce bir Windows'ta Türkçe arayüz yazılarında hatalı karakter oranı %15-18'den
   yaklaşık %1'e indi; hiçbir şey indirmeden.
 - **Gizlilik baştan düşünülmüş.** `Ctrl+B` bir çekimdeki e-posta, telefon, IBAN, kart, kimlik (TCKN) ve vergi (VKN) numaralarını ve API
-  anahtarlarını bulup tek adımda bulanıklaştırır. Siz Yükle'ye basmadıkça bilgisayardan hiçbir şey çıkmaz,
+  anahtarlarını bulup tek adımda gizler. Siz Yükle'ye basmadıkça bilgisayardan hiçbir şey çıkmaz,
   telemetri yoktur.
 - **Eski bir ekran görüntüsünü içindeki yazıyla bulun**; aranabilir geçmiş kendi diskinizde durur.
 - **Kayıt sürerken videonun üzerine çizin**; işaretler kendiliğinden silinir.
@@ -98,7 +98,7 @@ Hesap yok, telemetri yok. WispShot internete yalnızca güncelleme kontrolü iç
 - **Çerçeve**: renkli, açık ya da koyu arka planda boşluk, yuvarlak köşe ve gölge; görüntü sohbette ve belgede
   düzgün durur (`F`)
 - **Hassas bilgileri gizleme** (`Ctrl+B`): e-posta, telefon, IBAN, kart numarası, T.C. kimlik no, vergi kimlik no (VKN) ve API
-  anahtarlarını Windows OCR ile bulup tek adımda bulanıklaştırır (sağlama hanesi denetimi sıradan sayılara dokunmaz)
+  anahtarlarını Windows OCR ile bulup tek adımda düz griyle kapatır (sağlama hanesi denetimi sıradan sayılara dokunmaz)
 - **Kaydırmalı çekim**: seçili alanda uzun bir sayfayı kaydırın (ya da *Otomatik*e bırakın), tek bir uzun görüntü alın
 
 **Paylaşma**
@@ -198,7 +198,7 @@ Bunlar varsayılanlardır. Sabit tuşlar (`Esc`, `Enter`, oklar, `Delete` ve met
 | `Ctrl+O` | Seçimdeki metni kopyala (OCR) |
 | `Ctrl+R` | Seçili bölgeyi kaydet (video) |
 | `Ctrl+L` | Seçili bölgeyi kaydırarak çek |
-| `Ctrl+B` | Hassas bilgileri bulanıklaştır (e-posta, telefon, IBAN, kart, anahtar) |
+| `Ctrl+B` | Hassas bilgileri gizle (e-posta, telefon, IBAN, kart, anahtar) |
 | `Ctrl+U` | Yükle ve linki kopyala |
 | `Ctrl+A` | İmlecin olduğu monitörü seç (tekrar: tüm monitörler) |
 | `R` `E` `A` `L` `U` `P` `M` `T` `N` `X` `B` | Dikdörtgen, elips, ok, çizgi, cetvel, kalem, fosforlu, metin, numaralı adım, mozaik, bulanıklık |

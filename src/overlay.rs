@@ -320,6 +320,8 @@ struct Ov {
     /// A short message above the toolbar (sensitive-info search).
     note: Option<String>,
     redacting: bool,
+    /// The area that was searched, when the selection was changing as the result came.
+    recheck: Option<RECT>,
     frame: bool,
     /// Copy as soon as a selection is made.
     quick: bool,
@@ -327,10 +329,12 @@ struct Ov {
     locked: bool,
 }
 
+/// "Hide sensitive info" covers what it finds with this grey: it shows on light and dark.
+const HIDE_COLOR: u32 = 0xFF6B_7280;
 const WM_APP_INIT: u32 = WM_APP + 11;
 const TIMER_SIZE_HINT: usize = 21;
 const TIMER_NOTE: usize = 22;
-/// Worker -> editor: boxes to blur (Box<Option<Vec<[f32; 4]>>> in LPARAM, None = OCR failed).
+/// Worker -> editor: boxes to hide (Box<Option<Vec<[f32; 4]>>> in LPARAM, None = OCR failed).
 const WM_APP_REDACT: u32 = WM_APP + 12;
 /// Upload pressed: the first-use question runs from here, with no borrow of the editor held.
 const WM_APP_ASK_UPLOAD: u32 = WM_APP + 13;
@@ -462,6 +466,7 @@ fn open_with(
             size_hint: false,
             note: None,
             redacting: false,
+            recheck: None,
             frame: crate::config::frame_on(),
             quick: quick && mode == Mode::Capture,
             locked: false,
@@ -577,6 +582,40 @@ fn nudge(s: RECT, dx: i32, dy: i32, resize: bool, w: i32, h: i32) -> RECT {
         let dy = dy.min(h - s.bottom).max(-s.top);
         RECT { left: s.left + dx, top: s.top + dy, right: s.right + dx, bottom: s.bottom + dy }
     }
+}
+
+/// True while `action` must wait: the search for sensitive info has not marked its finds yet.
+fn must_wait(redacting: bool, action: Action) -> bool {
+    redacting && matches!(action, Action::Copy | Action::CopyFile | Action::Save | Action::Pin | Action::Upload)
+}
+
+/// The search of `searched` also covers the selection as it is now.
+fn covers(searched: RECT, sel: RECT) -> bool {
+    let inside =
+        |x: i32, y: i32| (searched.left..=searched.right).contains(&x) && (searched.top..=searched.bottom).contains(&y);
+    inside(sel.left, sel.top) && inside(sel.right, sel.bottom)
+}
+
+/// The result for `searched` came while the selection was gone, being dragged or outside it:
+/// the area to compare with before an image leaves.
+fn recheck(searched: RECT, now: Option<RECT>, dragging: bool) -> Option<RECT> {
+    (dragging || !now.is_some_and(|n| covers(searched, n))).then_some(searched)
+}
+
+/// The found boxes as solid grey, on whole pixels: nothing of what is under them is left.
+fn cover(sel: RECT, found: &[[f32; 4]]) -> Vec<Item> {
+    // one pixel is enough: the drawing repeats it over the whole box
+    let img = Img { w: 1, h: 1, px: vec![HIDE_COLOR] };
+    let fx = Rc::new(Effect { x: sel.left, y: sel.top, img, cache: RefCell::new(None) });
+    let shape = |b: &[f32; 4]| {
+        FxShape::Rect(rc(
+            b[0].floor().max(sel.left as f32),
+            b[1].floor().max(sel.top as f32),
+            b[2].ceil().min(sel.right as f32),
+            b[3].ceil().min(sel.bottom as f32),
+        ))
+    };
+    found.iter().map(|b| Item::Fx { fx: fx.clone(), shape: shape(b) }).collect()
 }
 
 fn rf(r: &RECT) -> D2D_RECT_F {
@@ -1482,11 +1521,13 @@ impl Ov {
                     }
                 }
             }
-            if let (Some(n), None) = (&self.note, self.tb_hover) {
+            // during the search the note wins over the tip: it is also the answer to a refused Copy click
+            let tip_of = self.tb_hover.filter(|_| !self.redacting);
+            if let (Some(n), None) = (&self.note, tip_of) {
                 self.label(rt, n, tb[0].0.left, main_top - 30.0 * s, false)?;
             }
             // tips for the icons (the action rows already say what they do)
-            if let Some(h) = self.tb_hover {
+            if let Some(h) = tip_of {
                 let pop_items = if self.pop == Some(Pop::Actions) {
                     vec![]
                 } else {
@@ -1519,6 +1560,17 @@ impl Ov {
 
     fn finish(&mut self, action: Action) {
         if self.locked && matches!(action, Action::Record | Action::Scroll) {
+            return;
+        }
+        // the selection holds something the search has not seen: search it now
+        if let (Some(searched), Some(sel)) = (self.recheck, self.sel.or(self.hover)) {
+            if must_wait(true, action) && !covers(searched, sel) {
+                self.sel = Some(sel);
+                self.redact();
+            }
+        }
+        if must_wait(self.redacting, action) {
+            self.set_note(t("redact.searching"), 0);
             return;
         }
         let mut done = Done {
@@ -1780,14 +1832,22 @@ impl Ov {
     }
 
     /// Look for e-mails, phone numbers, IBANs, card numbers, ID numbers and keys in the
-    /// selection (OCR on a worker thread) and blur what is found, as one undo step.
+    /// selection (OCR on a worker thread) and cover what is found, as one undo step.
     fn redact(&mut self) {
-        let Some(sel) = self.sel else { return };
+        let Some(s) = self.sel else { return };
+        // an edge can be past the opposite one while it is dragged
+        let sel = RECT {
+            left: s.left.min(s.right),
+            top: s.top.min(s.bottom),
+            right: s.left.max(s.right),
+            bottom: s.top.max(s.bottom),
+        };
         if self.redacting {
             return;
         }
         self.commit_text();
         self.redacting = true;
+        self.recheck = None;
         self.set_note(t("redact.searching"), 0);
         let crop = self.shot.img.crop(sel.left, sel.top, sel.right - sel.left, sel.bottom - sel.top);
         let (hwnd, ox, oy) = (self.hwnd.0 as isize, sel.left as f32, sel.top as f32);
@@ -1809,6 +1869,8 @@ impl Ov {
 
     fn redact_done(&mut self, sel: RECT, found: Option<Vec<[f32; 4]>>) {
         self.redacting = false;
+        let dragging = matches!(self.drag, Drag::Selecting { .. } | Drag::Moving { .. } | Drag::Resizing { .. });
+        self.recheck = recheck(sel, self.sel, dragging);
         let Some(found) = found else {
             self.set_note(t("redact.no_ocr"), 3000);
             return;
@@ -1818,21 +1880,9 @@ impl Ov {
             return;
         }
         // the boxes belong to the selection that was searched, even if it has moved since
-        let fx = self.effect_in(1, sel);
         let base = self.items.len();
-        let ops = found
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                let r = rc(
-                    b[0].max(sel.left as f32),
-                    b[1].max(sel.top as f32),
-                    b[2].min(sel.right as f32),
-                    b[3].min(sel.bottom as f32),
-                );
-                Op::Insert { idx: base + i, item: Item::Fx { fx: fx.clone(), shape: FxShape::Rect(r) } }
-            })
-            .collect();
+        let ops =
+            cover(sel, &found).into_iter().enumerate().map(|(i, item)| Op::Insert { idx: base + i, item }).collect();
         self.exec(Op::Batch(ops));
         self.set_note(&tf("redact.done", &[&found.len().to_string()]), 2500);
     }
@@ -2798,6 +2848,60 @@ mod tests {
 
     fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn no_image_leaves_during_the_sensitive_info_search() {
+        for a in [Action::Copy, Action::CopyFile, Action::Save, Action::Pin, Action::Upload] {
+            assert!(must_wait(true, a));
+            assert!(!must_wait(false, a));
+        }
+        // these take nothing from the edited image
+        for a in [Action::CopyColor, Action::Ocr, Action::Record, Action::Scroll] {
+            assert!(!must_wait(true, a));
+        }
+    }
+
+    #[test]
+    fn a_selection_that_grew_during_the_search_is_not_covered() {
+        let s = r(10, 10, 50, 50);
+        assert!(covers(s, s));
+        assert!(covers(s, r(20, 20, 40, 40)));
+        assert!(!covers(s, r(10, 10, 50, 51)));
+        assert!(!covers(s, r(9, 10, 49, 50)));
+        // an edge dragged past the opposite one, before the mouse is released
+        assert!(!covers(s, r(60, 10, 50, 50)));
+    }
+
+    #[test]
+    fn a_selection_changing_as_the_result_arrives_is_checked_again() {
+        let s = r(10, 10, 50, 50);
+        assert_eq!(recheck(s, Some(s), false), None);
+        assert_eq!(recheck(s, Some(r(10, 10, 60, 50)), false), Some(s));
+        assert_eq!(recheck(s, None, false), Some(s));
+        assert_eq!(recheck(s, Some(s), true), Some(s));
+    }
+
+    #[test]
+    fn hidden_boxes_keep_nothing_of_the_pixels_under_them() {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let g = Gfx::new().unwrap();
+        let mut shot = Img::new(80, 60);
+        for (i, p) in shot.px.iter_mut().enumerate() {
+            *p = if i % 3 == 0 { 0xFFFF_FFFF } else { 0xFF10_2030 };
+        }
+        // edges between two pixels, and a box that reaches past the selection
+        let sel = r(5, 5, 75, 55);
+        let items = cover(sel, &[[10.4, 10.6, 30.5, 20.2], [60.0, 40.0, 90.0, 70.0]]);
+        let out = crate::gfx::export(&g, &shot, (5, 5, 70, 50), &items).unwrap();
+        for y in 5..55 {
+            for x in 5..75 {
+                let hidden = (10..31).contains(&x) && (10..21).contains(&y) || x >= 60 && y >= 40;
+                let want = if hidden { HIDE_COLOR } else { shot.get(x, y) };
+                assert_eq!(out.get(x - 5, y - 5), want, "{x},{y}");
+            }
+        }
     }
 
     #[test]

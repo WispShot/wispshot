@@ -65,7 +65,7 @@ A few things you won't find together anywhere else:
   language for the text and enlarges small screen text first: on an English Windows, Turkish UI text went from 15-18% wrong
   characters to about 1%, without any download.
 - **Privacy built in.** `Ctrl+B` finds e-mail addresses, phone numbers, IBANs, card, ID and tax numbers and API keys in
-  a capture and blurs them in one step. Nothing leaves your PC unless you press Upload, and there is no telemetry.
+  a capture and covers them in one step. Nothing leaves your PC unless you press Upload, and there is no telemetry.
 - **Find any old screenshot by the words in it**, with the searchable history kept on your own disk.
 - **Draw on a video while you record**, with marks that fade by themselves.
 - **Small and quiet, and stays current.** About 2 MB of memory while idle; once a day it asks GitHub for a new
@@ -96,7 +96,7 @@ press *Upload*. Details: [PRIVACY.md](PRIVACY.md).
 - **Frame**: a margin, rounded corners and a shadow on a colorful, light or dark background, so a capture looks
   tidy in a chat or a document (`F`)
 - **Hide sensitive info** (`Ctrl+B`): finds e-mail addresses, phone numbers, IBANs, card numbers, ID and tax numbers (TCKN, VKN)
-  and API keys with Windows OCR and blurs them in one step (checksums keep ordinary numbers untouched)
+  and API keys with Windows OCR and covers them with solid grey in one step (checksums keep ordinary numbers untouched)
 - **Scrolling capture**: scroll a long page inside the selected area (or let *Auto* do it) and get one tall image
 
 **Share**
@@ -197,7 +197,7 @@ can be changed under *Settings > Shortcuts*.
 | `Ctrl+O` | Copy the text in the selection (OCR) |
 | `Ctrl+R` | Record the selected area |
 | `Ctrl+L` | Scrolling capture of the selected area |
-| `Ctrl+B` | Blur sensitive info (e-mail, phone, IBAN, card, key) |
+| `Ctrl+B` | Hide sensitive info (e-mail, phone, IBAN, card, key) |
 | `Ctrl+U` | Upload and copy the link |
 | `Ctrl+A` | Select the current monitor (again: all monitors) |
 | `R` `E` `A` `L` `U` `P` `M` `T` `N` `X` `B` | Rectangle, ellipse, arrow, line, ruler, pen, highlighter, text, numbered step, pixelate, blur |

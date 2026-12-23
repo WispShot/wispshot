@@ -218,18 +218,61 @@ pub fn recognize(img: &Img) -> Result<String> {
 /// One recognised word and its box in `img` pixels (left, top, right, bottom).
 pub type Word = (String, [f32; 4]);
 
-/// The text line by line, word by word, with positions.
+/// Where tiles of `max` pixels start so that they cover `len`, each overlapping the one before.
+fn tiles(len: i32, max: i32, overlap: i32) -> Vec<i32> {
+    let mut v = vec![0];
+    while v[v.len() - 1] + max < len {
+        v.push(v[v.len() - 1] + max - overlap);
+    }
+    v
+}
+
+/// The box around `b` turned by `degrees` (clockwise) about `centre`.
+fn turned(b: [f32; 4], centre: (f32, f32), degrees: f32) -> [f32; 4] {
+    if degrees == 0.0 {
+        return b;
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut out = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for (x, y) in [(b[0], b[1]), (b[2], b[1]), (b[0], b[3]), (b[2], b[3])] {
+        let (dx, dy) = (x - centre.0, y - centre.1);
+        let (x, y) = (centre.0 + dx * cos - dy * sin, centre.1 + dx * sin + dy * cos);
+        out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+    }
+    out
+}
+
+/// The text line by line, word by word, with positions. An image over the engine's size limit is
+/// read in tiles; what lies where two of them overlap comes twice.
 pub fn lines(img: &Img) -> Result<Vec<Vec<Word>>> {
-    let (res, f) = run(img)?;
-    let f = f as f32;
+    let max = OcrEngine::MaxImageDimension().unwrap_or(10000) as i32;
     let mut out = vec![];
-    for line in res.Lines()? {
-        let mut ws = vec![];
-        for w in line.Words()? {
-            let r = w.BoundingRect()?;
-            ws.push((w.Text()?.to_string_lossy(), [r.X / f, r.Y / f, (r.X + r.Width) / f, (r.Y + r.Height) / f]));
+    for y in tiles(img.h, max, max / 5) {
+        for x in tiles(img.w, max, max / 5) {
+            let tile;
+            let part = if img.w > max || img.h > max {
+                tile = img.crop(x, y, max, max);
+                &tile
+            } else {
+                img
+            };
+            let (res, f) = run(part)?;
+            let (f, x, y) = (f as f32, x as f32, y as f32);
+            // boxes come in the frame of the straightened text; the angle is a guess that can be
+            // some degrees off when there is little text, so turn them back
+            let angle = res.TextAngle().and_then(|a| a.Value()).unwrap_or(0.0) as f32;
+            let centre = (part.w as f32 / 2.0, part.h as f32 / 2.0);
+            for line in res.Lines()? {
+                let mut ws = vec![];
+                for w in line.Words()? {
+                    let r = w.BoundingRect()?;
+                    let b = [r.X / f, r.Y / f, (r.X + r.Width) / f, (r.Y + r.Height) / f];
+                    let b = turned(b, centre, angle);
+                    ws.push((w.Text()?.to_string_lossy(), [x + b[0], y + b[1], x + b[2], y + b[3]]));
+                }
+                out.push(ws);
+            }
         }
-        out.push(ws);
     }
     Ok(out)
 }
@@ -383,5 +426,65 @@ pub fn pretranslate(msg: &MSG) -> bool {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_past_the_size_limit_of_the_engine() {
+        use crate::gfx::{self, Gfx, Item};
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if engines().is_err() {
+            return; // no OCR language on this machine
+        }
+        let max = OcrEngine::MaxImageDimension().unwrap() as i32;
+        println!("limit {max}");
+        let g = Gfx::new().unwrap();
+        let text = |x: i32, y: i32, s: &str| {
+            let (x, y) = (x as f32, y as f32);
+            Item::Text { x, y, s: s.into(), c: 0xFF00_0000, size: 40.0 }
+        };
+        let mut page = Img::new(max + 1500, 400);
+        page.px.fill(0xFFFF_FFFF);
+        // a page of text, and in it numbers near the start, across the limit and past it
+        let mut items = vec![];
+        for y in [20, 90, 230, 300] {
+            items.extend((0..page.w / 500).map(|i| text(i * 500 + 20, y, "some ordinary words")));
+        }
+        items.extend([
+            text(50, 160, "Alpha 1234"),
+            text(max - 100, 160, "Bravo 5678"),
+            text(max + 1100, 160, "Delta 9012"),
+        ]);
+        let page = gfx::export(&g, &page, (0, 0, page.w, page.h), &items).unwrap();
+        let words: Vec<Word> = lines(&page).unwrap().concat();
+        for (t, x) in [("1234", 50), ("5678", max - 100), ("9012", max + 1100)] {
+            let near = |w: &&Word| w.0 == t && w.1[0] > x as f32 && w.1[2] < x as f32 + 400.0;
+            assert!(words.iter().any(|w| near(&w)), "{t}: {words:?}");
+        }
+    }
+
+    #[test]
+    fn boxes_are_where_the_text_is_even_if_it_is_taken_for_tilted() {
+        use crate::gfx::{self, Gfx, Item};
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if engines().is_err() {
+            return; // no OCR language on this machine
+        }
+        let g = Gfx::new().unwrap();
+        let mut page = Img::new(1500, 100);
+        page.px.fill(0xFFFF_FFFF);
+        // a single short text: the engine reports it as tilted by some degrees
+        let item = Item::Text { x: 1100.0, y: 20.0, s: "Delta 333".into(), c: 0xFF00_0000, size: 40.0 };
+        let page = gfx::export(&g, &page, (0, 0, 1500, 100), &[item]).unwrap();
+        let words: Vec<Word> = lines(&page).unwrap().concat();
+        let b = words.iter().find(|w| w.0 == "Delta").map(|w| w.1).expect("Delta is read");
+        // its letters are at y 33 to 63
+        assert!(b[1] < 36.0 && b[3] > 60.0 && b[1] > 15.0 && b[3] < 80.0, "{b:?}");
     }
 }

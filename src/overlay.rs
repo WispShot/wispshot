@@ -586,7 +586,7 @@ fn nudge(s: RECT, dx: i32, dy: i32, resize: bool, w: i32, h: i32) -> RECT {
 
 /// True while `action` must wait: the search for sensitive info has not marked its finds yet.
 fn must_wait(redacting: bool, action: Action) -> bool {
-    redacting && matches!(action, Action::Copy | Action::CopyFile | Action::Save | Action::Pin | Action::Upload)
+    redacting && !matches!(action, Action::CopyColor | Action::Record | Action::Scroll)
 }
 
 /// The search of `searched` also covers the selection as it is now.
@@ -616,6 +616,23 @@ fn cover(sel: RECT, found: &[[f32; 4]]) -> Vec<Item> {
         ))
     };
     found.iter().map(|b| Item::Fx { fx: fx.clone(), shape: shape(b) }).collect()
+}
+
+/// Where a new drawing goes in the list: on top, but blur and mosaic under the hidden boxes.
+/// They are made from the capture itself and would bring back what a box covers.
+fn place(items: &[Item], new: &Item) -> usize {
+    let is_cover = |i: &Item| matches!(i, Item::Fx { fx, .. } if fx.img.w == 1 && fx.img.h == 1);
+    match new {
+        Item::Fx { .. } => items.iter().position(is_cover).unwrap_or(items.len()),
+        _ => items.len(),
+    }
+}
+
+/// What text recognition reads: the capture with what is hidden, blurred or pixelated in it,
+/// but without the other drawings, which would only confuse it.
+fn ocr_image(g: &Gfx, shot: &Img, geo: (i32, i32, i32, i32), items: &[Item]) -> Result<Img> {
+    let hidden: Vec<Item> = items.iter().filter(|i| matches!(i, Item::Fx { .. })).cloned().collect();
+    export(g, shot, geo, &hidden)
 }
 
 fn rf(r: &RECT) -> D2D_RECT_F {
@@ -1599,12 +1616,7 @@ impl Ov {
             let geo = (sel.left, sel.top, sel.right - sel.left, sel.bottom - sel.top);
             done.img = match action {
                 Action::Record | Action::Scroll => None,
-                Action::Ocr => {
-                    let mut c = self.shot.img.crop(geo.0, geo.1, geo.2, geo.3);
-                    c.force_opaque();
-                    Some(c)
-                }
-
+                Action::Ocr => ocr_image(&self.g, &self.shot.img, geo, &self.items).ok(),
                 _ => export(&self.g, &self.shot.img, geo, &self.items).ok(),
             };
         } else {
@@ -1752,7 +1764,12 @@ impl Ov {
     }
 
     fn push(&mut self, it: Item) {
-        self.exec(Op::Insert { idx: self.items.len(), item: it });
+        let idx = place(&self.items, &it);
+        if idx < self.items.len() {
+            self.picked.clear(); // the indices after it move
+            self.hot = None;
+        }
+        self.exec(Op::Insert { idx, item: it });
     }
 
     /// Remove these drawings as one undo step.
@@ -2852,12 +2869,12 @@ mod tests {
 
     #[test]
     fn no_image_leaves_during_the_sensitive_info_search() {
-        for a in [Action::Copy, Action::CopyFile, Action::Save, Action::Pin, Action::Upload] {
+        for a in [Action::Copy, Action::CopyFile, Action::Save, Action::Pin, Action::Upload, Action::Ocr] {
             assert!(must_wait(true, a));
             assert!(!must_wait(false, a));
         }
-        // these take nothing from the edited image
-        for a in [Action::CopyColor, Action::Ocr, Action::Record, Action::Scroll] {
+        // these take no image from the editor
+        for a in [Action::CopyColor, Action::Record, Action::Scroll] {
             assert!(!must_wait(true, a));
         }
     }
@@ -2902,6 +2919,37 @@ mod tests {
                 assert_eq!(out.get(x - 5, y - 5), want, "{x},{y}");
             }
         }
+    }
+
+    #[test]
+    fn a_blur_painted_over_a_hidden_box_does_not_open_it() {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let g = Gfx::new().unwrap();
+        let shot = Img { w: 40, h: 40, px: vec![0xFF10_2030; 1600] };
+        let mut items = cover(r(0, 0, 40, 40), &[[10.0, 10.0, 20.0, 20.0]]);
+        let fx = Rc::new(Effect { x: 0, y: 0, img: shot.clone(), cache: RefCell::new(None) });
+        let blur = Item::Fx { fx, shape: FxShape::Rect(rc(5.0, 5.0, 25.0, 25.0)) };
+        items.insert(place(&items, &blur), blur);
+        let out = export(&g, &shot, (0, 0, 40, 40), &items).unwrap();
+        assert_eq!(out.get(15, 15), HIDE_COLOR);
+        // other drawings still go on top
+        let mark = Item::Rect { r: rc(1.0, 1.0, 9.0, 9.0), c: 0xFFFF_0000, w: 1.0 };
+        assert_eq!(place(&items, &mark), items.len());
+    }
+
+    #[test]
+    fn text_recognition_sees_what_is_hidden_as_hidden() {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let g = Gfx::new().unwrap();
+        let shot = Img { w: 40, h: 40, px: vec![0xFF10_2030; 1600] };
+        let mut items = cover(r(0, 0, 40, 40), &[[10.0, 10.0, 20.0, 20.0]]);
+        // other drawings stay out: an arrow over the text would only confuse it
+        items.push(Item::Rect { r: rc(25.0, 25.0, 35.0, 35.0), c: 0xFFFF_0000, w: 4.0 });
+        let out = ocr_image(&g, &shot, (5, 5, 35, 35), &items).unwrap();
+        assert_eq!(out.get(10, 10), HIDE_COLOR);
+        assert_eq!(out.get(20, 25), 0xFF10_2030);
     }
 
     #[test]

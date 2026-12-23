@@ -10,14 +10,20 @@ pub fn find(lines: &[Vec<Word>]) -> Vec<[f32; 4]> {
     let mut out = vec![];
     for line in lines {
         // the line as one string, with each word's char range in it
+        let mut raw: Vec<char> = vec![];
         let mut s: Vec<char> = vec![];
         let mut spans = vec![];
         for (w, _) in line {
             if !s.is_empty() {
+                raw.push(' ');
                 s.push(' ');
             }
             let a = s.len();
-            s.extend(w.chars());
+            raw.extend(w.chars());
+            // OCR reads 0 as O and 1 as l or I: in a word made of those and digits they are digits
+            let fold =
+                trim(w).chars().all(|c| lookalike(c).is_ascii_digit() || matches!(c, '+' | '-' | '.' | '(' | ')'));
+            s.extend(w.chars().map(|c| if fold { lookalike(c) } else { c }));
             spans.push((a, s.len()));
         }
         let mut hits: Vec<(usize, usize)> = vec![];
@@ -27,16 +33,21 @@ pub fn find(lines: &[Vec<Word>]) -> Vec<[f32; 4]> {
                 hits.push((a, b));
             }
         }
-        let ib = ibans(&s);
-        // digits inside an IBAN are not a number of their own, nor the start of the next one
-        let mut no_iban = s.clone();
-        ib.iter().for_each(|&(a, b)| no_iban[a..b].fill('x'));
-        hits.extend(numbers(&no_iban, mentions_phone(line)));
-        hits.extend(ib);
+        // as read too: a table line in front of a number can be read as an l
+        let label = mentions_phone(line);
+        for text in [&s, &raw] {
+            let ib = ibans(text);
+            // digits inside an IBAN are not a number of their own, nor the start of the next one
+            let mut no_iban = text.clone();
+            ib.iter().for_each(|&(a, b)| no_iban[a..b].fill('x'));
+            hits.extend(numbers(&no_iban, label));
+            hits.extend(ib);
+        }
         // a tax number only where the line says so: one check digit lets 1 in 10 random numbers through
         if mentions_tax(line) {
-            for (i, &(a, b)) in spans.iter().enumerate() {
-                let d: Vec<u8> = trim(&line[i].0).bytes().map(|c| c.wrapping_sub(b'0')).collect();
+            for &(a, b) in &spans {
+                let d: Vec<u8> =
+                    trim(&s[a..b].iter().collect::<String>()).bytes().map(|c| c.wrapping_sub(b'0')).collect();
                 if d.len() == 10 && d.iter().all(|&x| x < 10) && vkn(&d) {
                     hits.push((a, b));
                 }
@@ -64,6 +75,15 @@ pub fn find(lines: &[Vec<Word>]) -> Vec<[f32; 4]> {
     out
 }
 
+/// The digit that OCR may have read as this letter.
+fn lookalike(c: char) -> char {
+    match c {
+        'O' | 'o' => '0',
+        'l' | 'I' | 'ı' => '1',
+        c => c,
+    }
+}
+
 fn trim(w: &str) -> &str {
     w.trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '(' | ')' | '"' | '\'' | '<' | '>' | '[' | ']' | '.'))
 }
@@ -80,14 +100,22 @@ fn is_email(w: &str) -> bool {
 fn is_token(w: &str) -> bool {
     const PREFIXES: [&str; 12] =
         ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghs_", "github_pat_", "xox", "AKIA", "AIza", "eyJ"];
-    let known = |p: &str| p.len() >= 16 && PREFIXES.iter().any(|x| p.starts_with(x));
+    let same = |w: &str| w.chars().map(lookalike).collect::<String>();
+    let digit = |p: &str| p.contains(|c: char| c.is_ascii_digit());
+    let known = |p: &str| p.len() >= 16 && PREFIXES.iter().any(|x| same(p).starts_with(&same(x)));
     let sep = |c: char| "=:?&#@,;|$\\\"'`“”‘’()<>[]{}".contains(c);
     let whole = trim(w);
     if known(whole) || looks_random(whole) {
         return true;
     }
     // inside a word a digit is needed as well: /sk-learn-tutorial-intro is an ordinary link
-    if w.split(|c| sep(c) || c == '/').map(trim).any(|p| known(p) && p.contains(|c: char| c.is_ascii_digit())) {
+    if w.split(|c| sep(c) || c == '/').map(trim).any(|p| known(p) && digit(p)) {
+        return true;
+    }
+    // the sign before the key may be misread too (KEYzAKIA...): the long prefixes count anywhere
+    let folded = same(w);
+    let inside = |x: &&str| x.len() > 3 && folded.find(&same(x)).is_some_and(|i| folded[i..].len() >= 16);
+    if digit(w) && PREFIXES.iter().any(inside) {
         return true;
     }
     let random = |part: &str| {
@@ -304,7 +332,13 @@ fn phone(run: &str, d: &[u8], label: bool) -> bool {
     // 0.0000000001 or +1000000000 are amounts, not phone numbers
     let mut seen = [false; 10];
     d.iter().for_each(|&x| seen[x as usize] = true);
-    if seen.iter().filter(|&&b| b).count() < 4 || run.starts_with("0.") || run.starts_with("0,") {
+    // unless written like a Turkish number: a mobile (0555 555 03 00, +90 555...) or an area code first
+    let turkish = run.starts_with('(')
+        || d.strip_prefix(&[9, 0])
+            .or(d.strip_prefix(&[0]))
+            .is_some_and(|n| n.len() == 10 && (n[0] == 5 || run.starts_with('0') && g[0] == 4));
+    let kinds = if turkish { 2 } else { 4 };
+    if seen.iter().filter(|&&b| b).count() < kinds || run.starts_with("0.") || run.starts_with("0,") {
         return false;
     }
     // a date in front (01.02.2026 1234, 01.02.26 123456)
@@ -469,6 +503,13 @@ mod tests {
             assert_eq!(hidden(&[label, "5321234567"]), vec![[10.0, 0.0, 18.0, 10.0]], "{label}");
         }
         assert_eq!(hidden(&["Tel:5321234567"]).len(), 1);
+        // few different digits
+        for w in [&["0555", "555", "03", "00"][..], &["05555550300"], &["+90", "555", "555", "55", "00"]] {
+            assert_eq!(hidden(w).len(), 1, "{w:?}");
+        }
+        assert_eq!(hidden(&["0212", "222", "22", "00"]).len(), 1);
+        assert_eq!(hidden(&["(212)", "222", "22", "00"]).len(), 1);
+        assert!(hidden(&["+1", "000", "000", "000"]).is_empty());
         // no label: any ten digits; a dotted 3-3-2-2 that is an IP address
         assert!(hidden(&["Sipariş", "5321234567"]).is_empty());
         assert!(hidden(&["Hotel", "5321234567"]).is_empty());
@@ -516,6 +557,27 @@ mod tests {
         ] {
             assert!(hidden(&[w]).is_empty(), "{w}");
         }
+    }
+
+    #[test]
+    fn letters_that_ocr_puts_for_digits() {
+        assert_eq!(hidden(&["Telefon:", "0555", "555", "03", "OO"]), vec![[10.0, 0.0, 48.0, 10.0]]);
+        assert_eq!(hidden(&["Kart", "4539", "l488", "O343", "6467"]), vec![[10.0, 0.0, 48.0, 10.0]]);
+        assert_eq!(hidden(&["TC:", "lOOOOOOOl46"]).len(), 1);
+        assert_eq!(hidden(&["TR33", "OOO6", "1005", "1978", "6457", "8413", "26"]).len(), 1);
+        assert_eq!(hidden(&["KEYzAKlAlOSFODNN7EXAMPLE"]).len(), 1); // = read as z
+        assert_eq!(hidden(&["AlzaSyA1b2C3d4E5f6G7h8"]).len(), 1);
+        assert_eq!(hidden(&["VKN", "123456789O"]).len(), 1);
+        // a table line or a cursor stuck to the number is not its first digit
+        for w in ["|0532", "l0532", "I0532"] {
+            assert_eq!(hidden(&[w, "123", "45", "67"]), vec![[0.0, 0.0, 38.0, 10.0]], "{w}");
+        }
+        assert_eq!(hidden(&["|4539", "1488", "0343", "6467"]).len(), 1);
+        assert_eq!(hidden(&["|10000000146"]).len(), 1);
+        assert!(hidden(&["4539", "|", "1488", "|", "0343", "|", "6467"]).is_empty());
+        assert!(hidden(&["+5000000000"]).is_empty());
+        assert!(hidden(&["O", "lO", "Il", "Ol", "1250", "TL"]).is_empty());
+        assert!(hidden(&["l0.02.2026", "I234"]).is_empty());
     }
 
     #[test]

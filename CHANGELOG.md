@@ -7,11 +7,15 @@
 - *Hide sensitive info* (`Ctrl+B`) covers what it finds with solid grey instead of blurring it. The Blur and Pixelate
   tools stay as they were.
 - *Hide sensitive info* finds more: phone numbers written as 532 123 45 67, ten-digit numbers on a line that says
-  phone, and API keys inside a longer word (`NAME=key`, in quotes, in a link).
-- Copy, save, pin and upload wait until the search for sensitive info is done.
+  phone, API keys inside a longer word (`NAME=key`, in quotes, in a link), and numbers and keys in which Windows OCR
+  mixes up 0 and O or 1 and l.
+- Copy, save, pin, upload and *Copy text* wait until the search for sensitive info is done, and it covers selections
+  of any size.
 
 ### Fixed
 
+- *Hide sensitive info* covers the right place when there is only a little text in the selection.
+- *Copy text* (OCR) leaves out what you have hidden, blurred or pixelated, also in the history.
 - The arrow keys no longer move or stretch the selection past the edge of the screen.
 
 ## [1.0.0-rc.1] - 2026-12-18

@@ -173,6 +173,7 @@ impl Tool {
     }
 }
 
+#[derive(Clone)]
 pub enum Item {
     Rect {
         r: D2D_RECT_F,
@@ -226,6 +227,7 @@ pub enum Item {
     },
 }
 
+#[derive(Clone)]
 pub enum FxShape {
     Rect(D2D_RECT_F),
     Stroke { pts: Vec<(f32, f32)>, w: f32 },

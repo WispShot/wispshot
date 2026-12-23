@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The arrow keys no longer move or stretch the selection past the edge of the screen.
+
 ## [1.0.0-rc.1] - 2026-12-18
 
 The release candidate for 1.0. If nothing serious turns up in the next weeks, this becomes 1.0.0 with no further

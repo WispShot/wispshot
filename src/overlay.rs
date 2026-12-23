@@ -567,6 +567,18 @@ fn norm_rect(a: (i32, i32), b: (i32, i32)) -> RECT {
     RECT { left: a.0.min(b.0), top: a.1.min(b.1), right: a.0.max(b.0) + 1, bottom: a.1.max(b.1) + 1 }
 }
 
+/// An arrow key on the selection: move it, or with `resize` its right / bottom edge. It stays
+/// inside the w x h image: export places the drawings from the selection's corner.
+fn nudge(s: RECT, dx: i32, dy: i32, resize: bool, w: i32, h: i32) -> RECT {
+    if resize {
+        RECT { right: (s.right + dx).max(s.left + 2).min(w), bottom: (s.bottom + dy).max(s.top + 2).min(h), ..s }
+    } else {
+        let dx = dx.min(w - s.right).max(-s.left);
+        let dy = dy.min(h - s.bottom).max(-s.top);
+        RECT { left: s.left + dx, top: s.top + dy, right: s.right + dx, bottom: s.bottom + dy }
+    }
+}
+
 fn rf(r: &RECT) -> D2D_RECT_F {
     rc(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32)
 }
@@ -2355,15 +2367,7 @@ impl Ov {
                     _ => (0, 1),
                 };
                 if let Some(s) = self.sel.as_mut() {
-                    if shift {
-                        s.right = (s.right + dx).max(s.left + 2);
-                        s.bottom = (s.bottom + dy).max(s.top + 2);
-                    } else {
-                        s.left += dx;
-                        s.right += dx;
-                        s.top += dy;
-                        s.bottom += dy;
-                    }
+                    *s = nudge(*s, dx, dy, shift, self.shot.img.w, self.shot.img.h);
                 } else {
                     let mut p = POINT::default();
                     unsafe {
@@ -2785,5 +2789,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn arrow_keys_keep_the_selection_inside_the_image() {
+        let (w, h) = (100, 80);
+        assert_eq!(nudge(r(10, 10, 30, 30), -1, 0, false, w, h), r(9, 10, 29, 30));
+        assert_eq!(nudge(r(10, 10, 30, 30), 0, 1, true, w, h), r(10, 10, 30, 31));
+        // at each edge it stays where it is and keeps its size
+        assert_eq!(nudge(r(0, 0, 20, 20), -1, 0, false, w, h), r(0, 0, 20, 20));
+        assert_eq!(nudge(r(0, 0, 20, 20), 0, -1, false, w, h), r(0, 0, 20, 20));
+        assert_eq!(nudge(r(80, 60, 100, 80), 1, 0, false, w, h), r(80, 60, 100, 80));
+        assert_eq!(nudge(r(80, 60, 100, 80), 0, 1, false, w, h), r(80, 60, 100, 80));
+        // growing stops at the edge, shrinking at two pixels
+        assert_eq!(nudge(r(80, 60, 100, 80), 1, 0, true, w, h), r(80, 60, 100, 80));
+        assert_eq!(nudge(r(80, 60, 100, 80), 0, 1, true, w, h), r(80, 60, 100, 80));
+        assert_eq!(nudge(r(10, 10, 12, 30), -1, 0, true, w, h), r(10, 10, 12, 30));
     }
 }

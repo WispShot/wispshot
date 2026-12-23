@@ -951,12 +951,21 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+/// Full path: a bare name would also find an explorer.exe in the current folder.
+fn explorer_exe() -> std::path::PathBuf {
+    let mut b = [0u16; MAX_PATH as usize];
+    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(Some(&mut b)) } as usize;
+    let dir = b.get(..n).filter(|d| !d.is_empty()).map(String::from_utf16_lossy);
+    std::path::Path::new(dir.as_deref().unwrap_or(r"C:\Windows")).join("explorer.exe")
+}
+
 pub fn open_path(p: &std::path::Path, select: bool) {
     let _ = std::fs::create_dir_all(if select { p.parent().unwrap_or(p) } else { p });
     let args = if select { format!("/select,\"{}\"", p.display()) } else { format!("\"{}\"", p.display()) };
     let a = output::wide(&args);
+    let exe = output::wide(&explorer_exe().to_string_lossy());
     unsafe {
-        ShellExecuteW(None, w!("open"), w!("explorer.exe"), PCWSTR(a.as_ptr()), None, SW_SHOWNORMAL);
+        ShellExecuteW(None, w!("open"), PCWSTR(exe.as_ptr()), PCWSTR(a.as_ptr()), None, SW_SHOWNORMAL);
     }
 }
 
@@ -1302,5 +1311,15 @@ unsafe extern "system" fn app_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn explorer_is_started_by_its_full_path() {
+        let p = super::explorer_exe();
+        assert!(p.is_absolute() && p.is_file(), "{}", p.display());
+        assert_eq!(p.file_name().unwrap(), "explorer.exe");
     }
 }

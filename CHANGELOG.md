@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+1.0 is postponed until it has had more testing; these changes don't have to wait for it. If you installed
+1.0.0-rc.1, install 0.5.0 from this page yourself: the update check sees the release candidate as the newer one.
+
+### Added
+
+- When WispShot crashes, it keeps a short report on your PC and offers to open a GitHub issue with it filled in.
+  Nothing is sent by itself. (First in 1.0.0-rc.1.)
+
 ### Changed
 
 - *Hide sensitive info* (`Ctrl+B`) covers what it finds with solid grey instead of blurring it. The Blur and Pixelate
@@ -11,6 +21,7 @@
   mixes up 0 and O or 1 and l.
 - Copy, save, pin, upload and *Copy text* wait until the search for sensitive info is done, and it covers selections
   of any size.
+- wispshot.ini uses clearer names (`[screenshots]`, `[state]`). Your settings carry over. (First in 1.0.0-rc.1.)
 
 ### Fixed
 

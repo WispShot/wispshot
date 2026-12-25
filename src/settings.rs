@@ -601,7 +601,7 @@ fn tray_memory() -> Option<f64> {
         )
         .is_ok();
         let _ = CloseHandle(p);
-        ok.then(|| c.PrivateUsage as f64 / (1024.0 * 1024.0))
+        ok.then_some(c.PrivateUsage as f64 / (1024.0 * 1024.0))
     }
 }
 
